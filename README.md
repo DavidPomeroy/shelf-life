@@ -28,7 +28,7 @@ npm run dev        # http://localhost:5173
 | --- | --- |
 | `npm run dev` | Vite dev server with hot reload |
 | `npm run build` | Typecheck, then production build to `dist/` |
-| `npm run preview` | Serve the production build |
+| `npm run preview` | Serve the production build at `/shelf-life/` |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run verify` | Headless Chrome smoke test (see below) |
 
@@ -93,6 +93,39 @@ that a headless browser cannot produce.
 > to keep frames flowing, then polls for state changes instead of trusting
 > `setTimeout` durations. If you see the frame readout stuck at `--`, that is the
 > same throttling, not a bug in the game.
+
+## Deploying
+
+The game is a static bundle with no server-side code, so it runs on GitHub
+Pages. Because Rapier's `-compat` build inlines its WebAssembly, there are no
+COOP/COEP headers to worry about — the usual blocker for shipping a WASM
+physics engine on Pages does not apply here.
+
+A project site is served from `https://<user>.github.io/<repo>/`, so every
+asset URL needs the repo name as a prefix. `vite.config.ts` owns that string:
+
+```ts
+const BASE = '/shelf-life/';
+```
+
+The dev server ignores it (staying at `/`, so `npm run verify` keeps working),
+while `build` and `preview` both use it. **If you rename the repo or attach a
+custom domain, change `BASE`** — a custom domain is served from the root, so it
+needs `'/'`.
+
+`.github/workflows/deploy.yml` typechecks, builds and publishes `dist/` on
+every push to `main`. To turn it on: **Settings → Pages → Source = GitHub
+Actions**. Not "Deploy from a branch", which would publish the TypeScript
+source instead of the built bundle.
+
+`npm run preview` serves the production build at
+`http://localhost:4173/shelf-life/`, mirroring the deployed path. Worth checking
+after any build config change: if `dist/index.html` contains
+`src="/assets/…"` rather than `src="/shelf-life/assets/…"`, the deploy will be a
+blank page.
+
+`window.__shelfLife` is stripped from production builds, so `npm run verify`
+only ever runs against the dev server. The deployed build is checked by hand.
 
 ## Layout
 

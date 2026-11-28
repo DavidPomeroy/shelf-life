@@ -54,6 +54,103 @@ body[data-pointer-locked='true'] #crosshair {
   opacity: 1;
 }
 
+/* --- Interaction prompt ---------------------------------------------- */
+
+#prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 21%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--panel);
+  backdrop-filter: blur(6px);
+  font-size: 0.9rem;
+  white-space: nowrap;
+  transition: opacity 120ms ease, visibility 120ms ease;
+}
+
+#prompt.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#prompt[data-tone='good'] {
+  color: #7fe08a;
+  border-color: rgba(127, 224, 138, 0.35);
+}
+
+#prompt[data-tone='bad'] {
+  color: #ff9b9b;
+  border-color: rgba(255, 155, 155, 0.35);
+}
+
+#prompt[data-tone='info'] {
+  color: var(--ink);
+}
+
+#prompt-text {
+  margin: 0;
+}
+
+#prompt-bar {
+  width: 170px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+#prompt-bar.hidden {
+  display: none;
+}
+
+#prompt-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+/* --- Carried items --------------------------------------------------- */
+
+#carried {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+
+.carried-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.5rem;
+  background: rgba(10, 13, 18, 0.72);
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.carried-chip i {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 0.2rem;
+  background: var(--chip, #ffffff);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
 /* --- Debug frame readout --------------------------------------------- */
 
 #stats {

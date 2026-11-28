@@ -38,7 +38,12 @@ export interface PlanogramSlot {
   readonly skuId: SkuId;
   /** How many facings of the product fit in the slot. */
   readonly capacity: number;
-  /** How many are currently on the shelf. Mutated by gameplay from M3. */
+  /**
+   * Which facings are occupied. Index 0..capacity-1, filled one at a time, so
+   * the player stocks the shelf where they aim rather than always from an end.
+   */
+  readonly taken: boolean[];
+  /** Convenience count, kept in step with `taken`. */
   filled: number;
 }
 
@@ -142,6 +147,7 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
             categoryId,
             skuId: sku.id,
             capacity,
+            taken: new Array<boolean>(capacity).fill(false),
             filled: 0,
           };
 
@@ -179,4 +185,23 @@ export function totalFilled(planogram: Planogram): number {
 /** Slots that still have room, in planogram order. */
 export function slotsNeedingStock(planogram: Planogram): readonly PlanogramSlot[] {
   return planogram.slots.filter((slot) => slot.filled < slot.capacity);
+}
+
+/**
+ * The products the shop needs most, ranked by how many facings they occupy.
+ *
+ * Used to fill the roll cage with stock that is actually useful: there is no
+ * point handing the player a cage of product that appears on two shelves at the
+ * far end of the shop.
+ */
+export function mostNeededSkus(planogram: Planogram, count: number): SkuId[] {
+  const totals = new Map<SkuId, number>();
+  for (const slot of planogram.slots) {
+    totals.set(slot.skuId, (totals.get(slot.skuId) ?? 0) + slot.capacity);
+  }
+
+  return [...totals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, count)
+    .map(([skuId]) => skuId);
 }

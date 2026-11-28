@@ -1,8 +1,11 @@
 import {
   ACESFilmicToneMapping,
+  DirectionalLight,
+  HemisphereLight,
   PCFShadowMap,
   PerspectiveCamera,
   SRGBColorSpace,
+  Scene,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -12,9 +15,19 @@ import { Loop } from '../core/Loop';
 import { initPhysics, Physics } from '../core/Physics';
 import { DebugPanel, type CameraMode, type TeleportTarget } from '../debug/DebugPanel';
 import { Player } from '../entities/Player';
+import { Carry } from './Carry';
+import { Interaction } from './Interaction';
+import { mostNeededSkus, type Planogram } from './Planogram';
+import type { SkuId } from '../data/skus';
+import { PromptHud } from '../ui/PromptHud';
+import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
 import { applyRoomEnvironment } from '../world/environment';
 import { World } from '../world/World';
+
+/** Distinct products in the cage, and how many of each. */
+const CAGE_SKU_COUNT = 4;
+const CAGE_ITEMS_PER_SKU = 3;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -47,11 +60,17 @@ export class Game {
 
   private readonly renderer: WebGLRenderer;
   private readonly camera: PerspectiveCamera;
+  /** Holds only the view models, rendered in a second pass over cleared depth. */
+  private readonly viewScene = new Scene();
   private readonly input: Input;
   private readonly physics: Physics;
   private readonly world: World;
   private readonly player: Player;
   private readonly cage: RollCage;
+  private readonly cageContents: CageContents;
+  private readonly carry: Carry;
+  private readonly interaction: Interaction;
+  private readonly hud: PromptHud;
   private readonly loop: Loop;
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
@@ -79,6 +98,11 @@ export class Game {
     // `PCFSoftShadowMap` was removed in r187; PCF is the soft-filtered option
     // that remains, and VSM smears at these shadow-bias levels.
     this.renderer.shadowMap.type = PCFShadowMap;
+    // The view models need a second pass, so clearing is done by hand.
+    this.renderer.autoClear = false;
+    // ...and draw stats must accumulate across both passes instead of being
+    // reset by the second `render()` call.
+    this.renderer.info.autoReset = false;
 
     this.camera = new PerspectiveCamera(
       74,
@@ -99,6 +123,28 @@ export class Game {
     this.cage = new RollCage(this.world.materials);
     this.cage.reset(this.world.spawn, this.world.spawnYaw);
     this.world.scene.add(this.cage.group);
+
+    // Held items live in their own scene. Giving them the shop's environment
+    // map and a matching key light keeps them looking like the same objects.
+    this.viewScene.environment = this.world.scene.environment;
+    this.viewScene.environmentIntensity = 1;
+    this.viewScene.add(new HemisphereLight(0xffffff, 0x9aa6b4, 1.8));
+    const viewKey = new DirectionalLight(0xffffff, 2.2);
+    viewKey.position.set(0.4, 0.8, 1);
+    this.viewScene.add(viewKey);
+
+    this.cageContents = new CageContents(this.cage.group, buildCageLoad(this.world.planogram));
+    this.carry = new Carry(this.viewScene, 2);
+    this.hud = new PromptHud();
+    this.interaction = new Interaction({
+      camera: this.camera,
+      input: this.input,
+      carry: this.carry,
+      world: this.world,
+      cage: this.cage,
+      cageContents: this.cageContents,
+      hud: this.hud,
+    });
 
     this.orbit = new OrbitControls(this.camera, canvas);
     this.orbit.enabled = false;
@@ -126,6 +172,7 @@ export class Game {
     window.addEventListener('resize', this.handleResize);
 
     this.player.syncCamera(this.camera);
+    this.renderer.clear();
     this.renderer.render(this.world.scene, this.camera);
     options.onStatus('Shop ready -- click to take control', 'ready');
   }
@@ -147,7 +194,10 @@ export class Game {
     player: { x: number; y: number; z: number };
     grounded: boolean;
     speed: number;
-    shop: { bays: number; slots: number; facings: number };
+    carried: readonly SkuId[];
+    cage: Array<{ skuId: string; count: number }>;
+    cageRemaining: number;
+    shop: { bays: number; slots: number; facings: number; filled: number };
   } {
     const p = this.player.position;
     const summary = this.world.fillSummary;
@@ -160,10 +210,14 @@ export class Game {
       },
       grounded: this.player.isGrounded,
       speed: Number(this.player.speed.toFixed(2)),
+      carried: this.carry.skus,
+      cage: this.cageContents.distinctSkus(),
+      cageRemaining: this.cageContents.count,
       shop: {
         bays: this.world.planogram.bays.length,
         slots: this.world.planogram.slots.length,
         facings: summary.facings,
+        filled: summary.filled,
       },
     };
   }
@@ -173,6 +227,7 @@ export class Game {
     this.input.dispose();
     this.orbit.dispose();
     this.debug.dispose();
+    this.hud.hide();
     window.removeEventListener('resize', this.handleResize);
     this.renderer.dispose();
   }
@@ -201,13 +256,51 @@ export class Game {
   private readonly renderFrame = (_alpha: number, frameDt: number): void => {
     if (this.cameraMode === 'first-person') {
       this.player.syncCamera(this.camera);
+      // Interaction runs here, not in the fixed step, so the ray it casts is
+      // guaranteed to match the camera the player is actually looking through.
+      this.carry.update(frameDt, this.camera);
+      this.interaction.update(frameDt);
     } else {
       this.orbit.update();
     }
 
+    this.renderer.info.reset();
+    this.renderer.clear();
     this.renderer.render(this.world.scene, this.camera);
-    this.debug.tick(frameDt, this.renderer);
+
+    // Second pass: clear only depth, so the held packs draw over the shelving
+    // instead of disappearing inside it when the player stands close.
+    if (this.carry.count > 0) {
+      this.renderer.clearDepth();
+      this.renderer.render(this.viewScene, this.camera);
+    }
+
+    const summary = this.world.fillSummary;
+    this.debug.tick(frameDt, this.renderer, { filled: summary.filled, facings: summary.facings });
+
+    // Clear per-frame key edges only after everything that reads them has run.
+    this.input.endFrame();
   };
+
+  /**
+   * Test/dev hook: point the camera without a mouse. Mouse-look needs real
+   * pointer-lock deltas, which a headless harness cannot produce.
+   */
+  debugSetView(yaw: number, pitch: number): void {
+    this.player.yaw = yaw;
+    this.player.pitch = Math.max(-1.5, Math.min(1.5, pitch));
+  }
+
+  /** Test/dev hook: every slot's world position, for scripting aim. */
+  debugSlotPositions(): Array<{ id: string; skuId: string; x: number; y: number; z: number }> {
+    return this.world.slotPickers.map(({ slot, anchor }) => ({
+      id: slot.id,
+      skuId: slot.skuId,
+      x: anchor.position.x,
+      y: anchor.position.y + 0.2,
+      z: anchor.position.z,
+    }));
+  }
 
   private setCameraMode(mode: CameraMode): void {
     if (mode === this.cameraMode) return;
@@ -264,4 +357,19 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height, false);
   };
+}
+
+/**
+ * Fills the cage with products the shop actually needs.
+ *
+ * Deliberately generous for now: enough stock to make testing the loop pleasant
+ * without walking back constantly. Balancing the load against the shift length
+ * is an M4 concern.
+ */
+function buildCageLoad(planogram: Planogram): SkuId[] {
+  const load: SkuId[] = [];
+  for (const skuId of mostNeededSkus(planogram, CAGE_SKU_COUNT)) {
+    for (let i = 0; i < CAGE_ITEMS_PER_SKU; i += 1) load.push(skuId);
+  }
+  return load;
 }

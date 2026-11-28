@@ -29,6 +29,7 @@ export class DebugPanel {
   private readonly fpsElement: HTMLElement | null;
   private readonly callsElement: HTMLElement | null;
   private readonly trisElement: HTMLElement | null;
+  private readonly fillElement: HTMLElement | null;
   private cameraController: { updateDisplay: () => void } | null = null;
 
   private guiVisible = true;
@@ -40,6 +41,7 @@ export class DebugPanel {
     this.fpsElement = document.querySelector<HTMLElement>('#stat-fps');
     this.callsElement = document.querySelector<HTMLElement>('#stat-calls');
     this.trisElement = document.querySelector<HTMLElement>('#stat-tris');
+    this.fillElement = document.querySelector<HTMLElement>('#stat-fill');
 
     this.gui = new GUI({ title: 'Debug (H to hide)' });
 
@@ -85,7 +87,11 @@ export class DebugPanel {
   }
 
   /** Refresh the readout. Call once per rendered frame, after drawing. */
-  tick(frameDt: number, renderer: WebGLRenderer): void {
+  tick(
+    frameDt: number,
+    renderer: WebGLRenderer,
+    fill?: { filled: number; facings: number },
+  ): void {
     this.sampleElapsed += frameDt;
     this.sampleFrames += 1;
 
@@ -101,6 +107,9 @@ export class DebugPanel {
     }
     if (this.trisElement) {
       this.trisElement.textContent = formatCount(renderer.info.render.triangles);
+    }
+    if (fill && this.fillElement) {
+      this.fillElement.textContent = `${fill.filled}/${fill.facings}`;
     }
 
     this.sampleElapsed = 0;

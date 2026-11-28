@@ -227,7 +227,127 @@ await pressP();
 const firstPerson = await until((s) => s.cameraMode === 'first-person', 'first person');
 check('P switches back to first person', firstPerson.cameraMode === 'first-person', firstPerson.cameraMode);
 
-// --- Render a frame without the title overlay, for eyeballing -------------
+// --- Take stock and place it (M3) -----------------------------------------
+const pressKey = async (code) => {
+  await evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keydown', { code: '${code}', key: '${code}', bubbles: true }))`,
+  );
+  await new Promise((r) => setTimeout(r, 90));
+  await evaluate(
+    `window.dispatchEvent(new KeyboardEvent('keyup', { code: '${code}', key: '${code}', bubbles: true }))`,
+  );
+  await new Promise((r) => setTimeout(r, 90));
+};
+
+const holdMouse = async (ms) => {
+  await evaluate("document.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))");
+  await new Promise((r) => setTimeout(r, ms));
+  await evaluate("document.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }))");
+  await new Promise((r) => setTimeout(r, 260));
+};
+
+// Make sure we are pressed up against the shelving, so nearby slots are in reach.
+await keyEvent('keydown', 'KeyA');
+await until((s) => s.player.x < -1.1, 'contact with the shelving again');
+await keyEvent('keyup', 'KeyA');
+await new Promise((r) => setTimeout(r, 300));
+
+const slots = JSON.parse(
+  await evaluate('JSON.stringify(window.__shelfLife.game.debugSlotPositions())'),
+);
+const near = await readState();
+const eye = { x: near.player.x, y: near.player.y + 0.75, z: near.player.z };
+const cageSkus = near.cage.map((entry) => entry.skuId);
+
+const reachable = slots
+  .map((slot) => ({
+    ...slot,
+    distance: Math.hypot(slot.x - eye.x, slot.y - eye.y, slot.z - eye.z),
+  }))
+  .filter((slot) => slot.distance <= 2.6)
+  .sort((a, b) => a.distance - b.distance);
+
+const matchSlot = reachable.find((slot) => cageSkus.includes(slot.skuId));
+const wrongSlot = reachable.find(
+  (slot) => !cageSkus.includes(slot.skuId) && slot.distance <= 2.4,
+);
+
+const aimAt = async (point) => {
+  const dx = point.x - eye.x;
+  const dy = point.y - eye.y;
+  const dz = point.z - eye.z;
+  const yaw = Math.atan2(-dx, -dz);
+  const pitch = Math.asin(dy / Math.hypot(dx, dy, dz));
+  await evaluate(`window.__shelfLife.game.debugSetView(${yaw}, ${pitch})`);
+  await new Promise((r) => setTimeout(r, 200));
+};
+
+check(
+  'a reachable slot needs something the cage holds',
+  Boolean(matchSlot),
+  matchSlot ? `${matchSlot.skuId} at ${matchSlot.distance.toFixed(2)} m` : 'none reachable',
+);
+
+if (matchSlot) {
+  // Select that product in the cage with its number key, then take it.
+  await pressKey(`Digit${cageSkus.indexOf(matchSlot.skuId) + 1}`);
+  const beforeTake = await readState();
+  await pressKey('KeyE');
+  const afterTake = await until(
+    (s) => s.carried.includes(matchSlot.skuId),
+    'the selected product to be taken',
+  );
+  check(
+    'E takes the selected product from the cage',
+    afterTake.carried.includes(matchSlot.skuId),
+    afterTake.carried.join(', '),
+  );
+  check(
+    'taking decrements the cage',
+    afterTake.cageRemaining === beforeTake.cageRemaining - 1,
+    `${beforeTake.cageRemaining} -> ${afterTake.cageRemaining}`,
+  );
+
+  await aimAt(matchSlot);
+
+  // A tap must not be enough: placing is a held action by design.
+  const beforeTap = await readState();
+  await holdMouse(120);
+  const afterTap = await readState();
+  check(
+    'a tap does not place the product',
+    afterTap.shop.filled === beforeTap.shop.filled,
+    `${beforeTap.shop.filled} -> ${afterTap.shop.filled}`,
+  );
+
+  await aimAt(matchSlot);
+  const beforePlace = await readState();
+  await holdMouse(900);
+  const afterPlace = await readState();
+  check(
+    'holding place stocks the slot',
+    afterPlace.shop.filled === beforePlace.shop.filled + 1,
+    `${beforePlace.shop.filled} -> ${afterPlace.shop.filled}`,
+  );
+  check(
+    'placing consumes one held item',
+    afterPlace.carried.length === beforePlace.carried.length - 1,
+    `${beforePlace.carried.length} -> ${afterPlace.carried.length}`,
+  );
+}
+
+if (wrongSlot) {
+  await aimAt(wrongSlot);
+  const beforeWrong = await readState();
+  await holdMouse(900);
+  const afterWrong = await readState();
+  check(
+    'the wrong product cannot be placed',
+    afterWrong.shop.filled === beforeWrong.shop.filled,
+    `slot wants ${wrongSlot.skuId}, filled ${beforeWrong.shop.filled} -> ${afterWrong.shop.filled}`,
+  );
+}
+
 await evaluate("document.body.dataset.pointerLocked = 'true'");
 await new Promise((r) => setTimeout(r, 600));
 const shot = await send('Page.captureScreenshot', { format: 'png' });

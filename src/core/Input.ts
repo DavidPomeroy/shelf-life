@@ -22,7 +22,11 @@ export class Input {
 
   private lookX = 0;
   private lookY = 0;
+  private wheelDelta = 0;
   private readonly disposers: Array<() => void> = [];
+  /** Keys that went down this frame, for edge-triggered actions. */
+  private readonly pressedThisFrame = new Set<string>();
+  private readonly mouseButtons = new Set<number>();
 
   constructor(private readonly element: HTMLElement) {
     this.listen(window, 'keydown', this.onKeyDown as EventListener);
@@ -30,6 +34,10 @@ export class Input {
     this.listen(window, 'blur', this.onBlur as EventListener);
     this.listen(document, 'pointerlockchange', this.onPointerLockChange as EventListener);
     this.listen(document, 'mousemove', this.onMouseMove as EventListener);
+    this.listen(document, 'mousedown', this.onMouseDown as EventListener);
+    this.listen(document, 'mouseup', this.onMouseUp as EventListener);
+    this.listen(element, 'wheel', this.onWheel as EventListener);
+    this.listen(element, 'contextmenu', this.onContextMenu as EventListener);
     this.listen(element, 'click', this.onClick as EventListener);
 
     // A rejected pointer-lock request (e.g. clicked too soon after exiting)
@@ -59,11 +67,35 @@ export class Input {
     return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
+  /** True only on the frame the key first went down. */
+  wasPressed(code: string): boolean {
+    return this.pressedThisFrame.has(code);
+  }
+
+  isMouseDown(button = 0): boolean {
+    return this.mouseButtons.has(button);
+  }
+
+  /**
+   * Clears per-frame edges. The render loop calls this once, after everything
+   * that could have read a press has run.
+   */
+  endFrame(): void {
+    this.pressedThisFrame.clear();
+  }
+
   /** Returns accumulated mouse movement since the last call, then clears it. */
   consumeLook(): { x: number; y: number } {
     const delta = { x: this.lookX, y: this.lookY };
     this.lookX = 0;
     this.lookY = 0;
+    return delta;
+  }
+
+  /** Returns accumulated mouse-wheel movement since the last call. */
+  consumeWheel(): number {
+    const delta = this.wheelDelta;
+    this.wheelDelta = 0;
     return delta;
   }
 
@@ -97,6 +129,8 @@ export class Input {
     // Let browser shortcuts (Cmd+R etc.) and devtools keys through untouched.
     if (event.metaKey || event.ctrlKey || event.altKey) return;
 
+    // Auto-repeat fires keydown continuously; only the first one is an edge.
+    if (!this.keys.has(event.code)) this.pressedThisFrame.add(event.code);
     this.keys.add(event.code);
     if (SCROLL_KEYS.has(event.code)) event.preventDefault();
   };
@@ -105,9 +139,28 @@ export class Input {
     this.keys.delete(event.code);
   };
 
+  private readonly onMouseDown = (event: MouseEvent): void => {
+    this.mouseButtons.add(event.button);
+  };
+
+  private readonly onMouseUp = (event: MouseEvent): void => {
+    this.mouseButtons.delete(event.button);
+  };
+
+  private readonly onContextMenu = (event: Event): void => {
+    // Right-drag should not open a menu mid-shift.
+    event.preventDefault();
+  };
+
+  private readonly onWheel = (event: WheelEvent): void => {
+    this.wheelDelta += event.deltaY;
+  };
+
   private readonly onBlur = (): void => {
     // Without this, alt-tabbing mid-walk leaves the player sprinting forever.
     this.keys.clear();
+    this.mouseButtons.clear();
+    this.pressedThisFrame.clear();
   };
 
   private readonly onMouseMove = (event: MouseEvent): void => {

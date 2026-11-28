@@ -21,9 +21,18 @@
         <span id="stat-calls">--</span> calls
         <span class="sep">&middot;</span>
         <span id="stat-tris">--</span> tris
+        <span class="sep">&middot;</span>
+        <span id="stat-fill">0/0</span> stocked
       </div>
 
-      <!-- Shown whenever the pointer is not locked. Doubles as the loading state. -->
+      <div id="carried"></div>
+
+  <div id="prompt" class="hidden">
+    <p id="prompt-text"></p>
+    <div id="prompt-bar" class="hidden"><i id="prompt-fill"></i></div>
+  </div>
+
+  <!-- Shown whenever the pointer is not locked. Doubles as the loading state. -->
       <div id="lock-hint" role="button" tabindex="0">
         <h1>Shelf Life</h1>
         <p class="sub">Night shift &middot; Aisle 1</p>
@@ -32,6 +41,8 @@
           <div><dt>WASD</dt><dd>Walk</dd></div>
           <div><dt>Shift</dt><dd>Hurry</dd></div>
           <div><dt>Space</dt><dd>Hop</dd></div>
+          <div><dt>E</dt><dd>Take stock</dd></div>
+          <div><dt>Hold LMB</dt><dd>Place</dd></div>
           <div><dt>Mouse</dt><dd>Look</dd></div>
           <div><dt>P</dt><dd>Debug camera</dd></div>
         </dl>

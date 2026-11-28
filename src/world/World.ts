@@ -1,9 +1,11 @@
 import {
+  BoxGeometry,
   Color,
   DirectionalLight,
   Group,
   HemisphereLight,
   Mesh,
+  MeshBasicMaterial,
   PlaneGeometry,
   Scene,
   Vector3,
@@ -13,6 +15,7 @@ import {
   makeSlotId,
   totalCapacity,
   type Planogram,
+  type PlanogramSlot,
   type ShopLayout,
   type SlotSide,
 } from '../game/Planogram';
@@ -21,7 +24,20 @@ import type { Physics } from '../core/Physics';
 import { addBox, boxShape } from './build';
 import { createShopMaterials, type ShopMaterials } from './materials';
 import { ShelfUnit, type SlotAnchor } from './ShelfUnit';
+import { ShelfStock } from './ShelfStock';
 import { StockPreview, type SlotPlacement } from './StockPreview';
+
+/**
+ * An invisible box you can aim at to identify a shelf slot.
+ *
+ * These are never added to the scene: they exist only as raycast geometry, so
+ * 192 of them cost nothing to render.
+ */
+export interface SlotPicker {
+  readonly mesh: Mesh;
+  readonly slot: PlanogramSlot;
+  readonly anchor: SlotAnchor;
+}
 
 /** Metres of floor per tile texture repeat. */
 const FLOOR_TILE_SIZE = 1.6;
@@ -51,6 +67,8 @@ export class World {
   readonly shelfUnits: ShelfUnit[] = [];
   readonly planogram: Planogram;
   readonly stockPreview: StockPreview;
+  readonly shelfStock: ShelfStock;
+  readonly slotPickers: readonly SlotPicker[];
 
   /** Where the player starts, in world space, and the yaw they face. */
   readonly spawn = new Vector3(0, 1, 7.8);
@@ -75,7 +93,14 @@ export class World {
     const stock = this.buildStock();
     this.planogram = stock.planogram;
     this.stockPreview = stock.preview;
-    this.scene.add(this.stockPreview.group);
+    this.shelfStock = stock.stock;
+    this.slotPickers = stock.pickers;
+    this.scene.add(this.stockPreview.group, this.shelfStock.group);
+  }
+
+  /** Just the meshes, for `Raycaster.intersectObjects`. */
+  get pickerMeshes(): Mesh[] {
+    return this.slotPickers.map((picker) => picker.mesh);
   }
 
   /** Facings the shop can hold, and how many are already on the shelf. */
@@ -208,7 +233,12 @@ export class World {
    * The two are matched by slot id rather than array order, because the shelf
    * walks sides/bays/levels while the planogram walks units/sides/bays/levels.
    */
-  private buildStock(): { planogram: Planogram; preview: StockPreview } {
+  private buildStock(): {
+    planogram: Planogram;
+    preview: StockPreview;
+    stock: ShelfStock;
+    pickers: SlotPicker[];
+  } {
     const layout: ShopLayout = {
       unitCount: this.shelfUnits.length,
       baysPerUnit: BAYS_PER_UNIT,
@@ -246,6 +276,37 @@ export class World {
       console.warn(`[world] ${missingAnchors} planogram slots have no shelf anchor`);
     }
 
-    return { planogram, preview: new StockPreview(placements) };
+    return {
+      planogram,
+      preview: new StockPreview(placements),
+      stock: new ShelfStock(placements),
+      pickers: buildSlotPickers(placements),
+    };
   }
+}
+
+/**
+ * Builds the invisible aiming targets for every slot.
+ *
+ * The box covers the volume a product would occupy on the deck, so aiming at
+ * the front of a shelf, at the products, or into the gap above them all resolve
+ * to the same slot. They are never added to the scene.
+ */
+function buildSlotPickers(placements: readonly SlotPlacement[]): SlotPicker[] {
+  const geometry = new BoxGeometry(1, 1, 1);
+  const material = new MeshBasicMaterial();
+
+  return placements.map(({ slot, anchor }) => {
+    const mesh = new Mesh(geometry, material);
+    mesh.position.copy(anchor.position);
+    // Lift the pick box from the deck surface into the space above it.
+    mesh.position.y += 0.2;
+    mesh.rotation.y = anchor.yaw;
+    mesh.scale.set(anchor.bayWidth - 0.02, 0.42, 0.5);
+    mesh.updateMatrixWorld(true);
+
+    const picker: SlotPicker = { mesh, slot, anchor };
+    mesh.userData.slotPicker = picker;
+    return picker;
+  });
 }

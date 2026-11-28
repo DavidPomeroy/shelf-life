@@ -93,17 +93,15 @@ export class RollCage {
       }
     }
 
-    // Cardboard stock inside, so the cage reads as "full of product".
-    const stockBoxes: Array<[number, number, number, number, number, number]> = [
-      [0.5, 0.34, 0.44, -0.12, BASE_Y + 0.19, -0.1],
-      [0.46, 0.3, 0.4, 0.14, BASE_Y + 0.36 + 0.15, 0.12],
-      [0.4, 0.26, 0.36, -0.06, BASE_Y + 0.56 + 0.13, 0.1],
-    ];
-    for (const [w, h, d, x, y, z] of stockBoxes) {
-      addBox(this.group, materials.cardboard, [w, h, d], [x, y, z], {
-        rotateY: (x + z) * 0.6,
-      });
-    }
+    // Cardboard liner in the base of the cage. The stock itself is added by
+    // CageContents, which needs the packs to be individually raycastable.
+    addBox(
+      this.group,
+      materials.cardboard,
+      [WIDTH - 0.06, 0.012, DEPTH - 0.06],
+      [0, BASE_Y + 0.02, 0],
+      { castShadow: false },
+    );
   }
 
   /** World position of the cage's centre on the floor. */

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Restock the shelves before your shift ends." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Shelf Life</title>
+  </head>
+  <body>
+    <canvas id="game" aria-label="Supermarket floor"></canvas>
+
+    <div id="hud">
+      <!-- Centre reticle. Hidden until the player takes pointer control. -->
+      <div id="crosshair" aria-hidden="true"></div>
+
+      <!-- Developer frame readout. Hidden along with the debug panel. -->
+      <div id="stats" aria-hidden="true">
+        <span id="stat-fps">--</span> fps
+        <span class="sep">&middot;</span>
+        <span id="stat-calls">--</span> calls
+        <span class="sep">&middot;</span>
+        <span id="stat-tris">--</span> tris
+      </div>
+
+      <!-- Shown whenever the pointer is not locked. Doubles as the loading state. -->
+      <div id="lock-hint" role="button" tabindex="0">
+        <h1>Shelf Life</h1>
+        <p class="sub">Night shift &middot; Aisle 1</p>
+        <p class="cta">Click to take control</p>
+        <dl class="controls">
+          <div><dt>WASD</dt><dd>Walk</dd></div>
+          <div><dt>Shift</dt><dd>Hurry</dd></div>
+          <div><dt>Space</dt><dd>Hop</dd></div>
+          <div><dt>Mouse</dt><dd>Look</dd></div>
+          <div><dt>P</dt><dd>Debug camera</dd></div>
+        </dl>
+        <p id="loading" class="status">Building the shop&hellip;</p>
+      </div>
+    </div>
+
+    <noscript>This game needs JavaScript.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

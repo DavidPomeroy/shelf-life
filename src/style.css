@@ -1,0 +1,200 @@
+:root {
+  --ink: #f2f5f8;
+  --ink-dim: #a9b3bf;
+  --panel: rgba(12, 15, 20, 0.72);
+  --accent: #ffd23f;
+  color-scheme: dark;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: #10131a;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--ink);
+}
+
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+}
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* --- Reticle --------------------------------------------------------- */
+
+#crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+body[data-pointer-locked='true'] #crosshair {
+  opacity: 1;
+}
+
+/* --- Debug frame readout --------------------------------------------- */
+
+#stats {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.5rem;
+  background: rgba(10, 13, 18, 0.72);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+  color: #9fb0c4;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+#stats .sep {
+  opacity: 0.4;
+  margin: 0 0.15rem;
+}
+
+#stats.hidden {
+  opacity: 0;
+}
+
+#stats span:not(.sep) {
+  color: var(--accent);
+}
+
+/* --- Pointer-lock / title overlay ------------------------------------ */
+
+#lock-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.35rem;
+  padding: 2rem;
+  text-align: center;
+  background: radial-gradient(ellipse at center, rgba(8, 10, 14, 0.55), rgba(8, 10, 14, 0.88));
+  backdrop-filter: blur(2px);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 200ms ease, visibility 200ms ease;
+}
+
+body[data-pointer-locked='true'] #lock-hint {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#lock-hint h1 {
+  font-size: clamp(2.5rem, 8vw, 4.5rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  background: linear-gradient(180deg, #fff, var(--accent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+#lock-hint .sub {
+  color: var(--ink-dim);
+  font-size: 0.95rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+#lock-hint .cta {
+  margin-top: 1.75rem;
+  padding: 0.7rem 1.6rem;
+  border: 1px solid rgba(255, 210, 63, 0.5);
+  border-radius: 999px;
+  background: rgba(255, 210, 63, 0.12);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 0.95rem;
+  animation: pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+#lock-hint .controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 1.25rem;
+  margin-top: 1.9rem;
+  padding: 0.85rem 1.25rem;
+  border-radius: 0.9rem;
+  background: var(--panel);
+  font-size: 0.85rem;
+}
+
+#lock-hint .controls > div {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#lock-hint dt {
+  padding: 0.1rem 0.45rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0.3rem;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  color: #fff;
+}
+
+#lock-hint dd {
+  color: var(--ink-dim);
+}
+
+#lock-hint .status {
+  margin-top: 1.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-dim);
+  min-height: 1.2em;
+}
+
+#lock-hint .status[data-tone='error'] {
+  color: #ff8080;
+}
+
+#lock-hint .status[data-tone='ready'] {
+  color: #7fe08a;
+}
+
+/* The lil-gui panel lives above the overlay once the game is running. */
+.lil-gui.root {
+  z-index: 10;
+}

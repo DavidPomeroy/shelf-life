@@ -1,0 +1,251 @@
+import {
+  Color,
+  DirectionalLight,
+  Group,
+  HemisphereLight,
+  Mesh,
+  PlaneGeometry,
+  Scene,
+  Vector3,
+} from 'three';
+import {
+  generatePlanogram,
+  makeSlotId,
+  totalCapacity,
+  type Planogram,
+  type ShopLayout,
+  type SlotSide,
+} from '../game/Planogram';
+import { SHOP } from '../core/constants';
+import type { Physics } from '../core/Physics';
+import { addBox, boxShape } from './build';
+import { createShopMaterials, type ShopMaterials } from './materials';
+import { ShelfUnit, type SlotAnchor } from './ShelfUnit';
+import { StockPreview, type SlotPlacement } from './StockPreview';
+
+/** Metres of floor per tile texture repeat. */
+const FLOOR_TILE_SIZE = 1.6;
+
+const GONDOLA_LENGTH = 12;
+const GONDOLA_WIDTH = 1.2;
+const GONDOLA_HEIGHT = 2.05;
+/** Y heights of the four shelf decks on each face. */
+const GONDOLA_LEVELS = [0.34, 0.82, 1.3, 1.78];
+/** X positions of the four gondolas. Gaps between them are 3 m aisles. */
+const GONDOLA_X = [-6.3, -2.1, 2.1, 6.3];
+/** Each gondola is split into bays this many times along its length. */
+const BAYS_PER_UNIT = 6;
+
+const SHOP_SIDES: readonly SlotSide[] = [-1, 1];
+
+/** Change this to get a different shop. Fixed for now; will come from a URL. */
+const SHOP_SEED = 20261128;
+
+/**
+ * Owns the scene graph, the static collision and the planogram. Anything that
+ * moves (player, cage) lives elsewhere.
+ */
+export class World {
+  readonly scene = new Scene();
+  readonly materials: ShopMaterials;
+  readonly shelfUnits: ShelfUnit[] = [];
+  readonly planogram: Planogram;
+  readonly stockPreview: StockPreview;
+
+  /** Where the player starts, in world space, and the yaw they face. */
+  readonly spawn = new Vector3(0, 1, 7.8);
+  readonly spawnYaw = 0;
+
+  constructor(
+    private readonly physics: Physics,
+    anisotropy: number,
+  ) {
+    this.materials = createShopMaterials(anisotropy, [
+      SHOP.width / FLOOR_TILE_SIZE,
+      SHOP.depth / FLOOR_TILE_SIZE,
+    ]);
+
+    // Only ever visible above the wall line, but a cold night blue beats an
+    // empty black void when the camera peeks over the top.
+    this.scene.background = new Color(0x11161d);
+    this.buildLighting();
+    this.buildRoom();
+    this.buildGondolas();
+
+    const stock = this.buildStock();
+    this.planogram = stock.planogram;
+    this.stockPreview = stock.preview;
+    this.scene.add(this.stockPreview.group);
+  }
+
+  /** Facings the shop can hold, and how many are already on the shelf. */
+  get fillSummary(): { facings: number; filled: number } {
+    return {
+      facings: totalCapacity(this.planogram),
+      filled: this.planogram.slots.reduce((sum, slot) => sum + slot.filled, 0),
+    };
+  }
+
+  private buildLighting(): void {
+    // The room environment does most of the ambient fill (see environment.ts),
+    // so these lights only add direction, shadow and a warm/cool tint.
+    const hemisphere = new HemisphereLight(0xeaf0ff, 0x8d949c, 0.6);
+    hemisphere.position.set(0, SHOP.wallHeight, 0);
+    this.scene.add(hemisphere);
+
+    // Key light. Above the ceiling and outside the walls, but neither casts a
+    // shadow, so it reads as the room's own overhead lighting.
+    const key = new DirectionalLight(0xfff6ea, 2.3);
+    key.position.set(7, 16, 5);
+    key.target.position.set(0, 0, 0);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = -15;
+    key.shadow.camera.right = 15;
+    key.shadow.camera.top = 15;
+    key.shadow.camera.bottom = -15;
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 50;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.02;
+    this.scene.add(key, key.target);
+
+    // Fill from the opposite corner so shadowed faces are not flat.
+    const fill = new DirectionalLight(0xdfe9ff, 0.45);
+    fill.position.set(-9, 9, -10);
+    this.scene.add(fill);
+  }
+
+  private buildRoom(): void {
+    const { width, depth, wallHeight, wallThickness } = SHOP;
+
+    // --- Floor -------------------------------------------------------------
+    const floor = new Mesh(
+      new PlaneGeometry(width, depth),
+      this.materials.floor,
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+
+    // A thick slab rather than a plane collider, so nothing can tunnel through
+    // it at high speed.
+    this.physics.addStaticBox({
+      center: { x: 0, y: -0.5, z: 0 },
+      half: { x: width / 2, y: 0.5, z: depth / 2 },
+    });
+
+    // --- Walls -------------------------------------------------------------
+    const wallGroup = new Group();
+    const halfWidth = width / 2;
+    const halfDepth = depth / 2;
+
+    const wallSpecs: Array<{ size: [number, number, number]; pos: [number, number, number] }> = [
+      { size: [width, wallHeight, wallThickness], pos: [0, wallHeight / 2, -halfDepth] },
+      { size: [width, wallHeight, wallThickness], pos: [0, wallHeight / 2, halfDepth] },
+      { size: [wallThickness, wallHeight, depth], pos: [-halfWidth, wallHeight / 2, 0] },
+      { size: [wallThickness, wallHeight, depth], pos: [halfWidth, wallHeight / 2, 0] },
+    ];
+
+    for (const spec of wallSpecs) {
+      addBox(wallGroup, this.materials.wall, spec.size, spec.pos);
+      this.physics.addStaticBox(boxShape(spec.size, spec.pos));
+    }
+    this.scene.add(wallGroup);
+
+    // --- Ceiling and light panels -----------------------------------------
+    const ceiling = new Mesh(new PlaneGeometry(width, depth), this.materials.ceiling);
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = wallHeight;
+    ceiling.receiveShadow = false;
+    ceiling.castShadow = false;
+    this.scene.add(ceiling);
+
+    const ceilingGroup = new Group();
+    for (const x of [-3.6, 3.6]) {
+      for (const z of [-6, 0, 6]) {
+        addBox(
+          ceilingGroup,
+          this.materials.lightPanel,
+          [2.4, 0.06, 1.2],
+          [x, wallHeight - 0.05, z],
+          { castShadow: false, receiveShadow: false },
+        );
+      }
+    }
+    this.scene.add(ceilingGroup);
+
+    // --- Stockroom door ----------------------------------------------------
+    // A landmark so the player can orient at a glance, and the hook for the
+    // "next cage arrives" beat in a later milestone.
+    const doorGroup = new Group();
+    addBox(doorGroup, this.materials.door, [1.9, 2.35, 0.08], [0, 1.175, -halfDepth + 0.2]);
+    addBox(doorGroup, this.materials.signage, [1.4, 0.16, 0.03], [0, 2.62, -halfDepth + 0.22], {
+      castShadow: false,
+    });
+    this.scene.add(doorGroup);
+  }
+
+  private buildGondolas(): void {
+    GONDOLA_X.forEach((x, index) => {
+      const unit = new ShelfUnit(this.materials, {
+        length: GONDOLA_LENGTH,
+        width: GONDOLA_WIDTH,
+        height: GONDOLA_HEIGHT,
+        levels: GONDOLA_LEVELS,
+        position: [x, 0, 0],
+      });
+      unit.group.name = `gondola-${index}`;
+      this.shelfUnits.push(unit);
+      this.scene.add(unit.group);
+      for (const collider of unit.colliders) this.physics.addStaticBox(collider);
+    });
+  }
+
+  /**
+   * Generates the planogram and pairs every slot with its world-space anchor.
+   *
+   * The two are matched by slot id rather than array order, because the shelf
+   * walks sides/bays/levels while the planogram walks units/sides/bays/levels.
+   */
+  private buildStock(): { planogram: Planogram; preview: StockPreview } {
+    const layout: ShopLayout = {
+      unitCount: this.shelfUnits.length,
+      baysPerUnit: BAYS_PER_UNIT,
+      bayWidth: GONDOLA_LENGTH / BAYS_PER_UNIT,
+      levelCount: GONDOLA_LEVELS.length,
+      sides: SHOP_SIDES,
+    };
+
+    const planogram = generatePlanogram(SHOP_SEED, layout);
+
+    const anchors = new Map<string, SlotAnchor>();
+    this.shelfUnits.forEach((unit, unitIndex) => {
+      for (const anchor of unit.getSlotAnchors(BAYS_PER_UNIT)) {
+        anchors.set(
+          makeSlotId(unitIndex, anchor.bayIndex, anchor.side, anchor.levelIndex),
+          anchor,
+        );
+      }
+    });
+
+    const placements: SlotPlacement[] = [];
+    let missingAnchors = 0;
+    for (const slot of planogram.slots) {
+      const anchor = anchors.get(slot.id);
+      if (!anchor) {
+        missingAnchors += 1;
+        continue;
+      }
+      placements.push({ slot, anchor });
+    }
+
+    if (missingAnchors > 0) {
+      // A mismatch means the planogram layout and the shelving disagree, which
+      // would leave invisible slots. Loud in dev, survivable in production.
+      console.warn(`[world] ${missingAnchors} planogram slots have no shelf anchor`);
+    }
+
+    return { planogram, preview: new StockPreview(placements) };
+  }
+}

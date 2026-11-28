@@ -69,7 +69,7 @@ PASS  P switches back to first person
 PASS  no uncaught exceptions
 PASS  a reachable slot needs something the cage holds  (peas-owl at 1.11 m)
 PASS  E takes the selected product from the cage        (peas-owl)
-PASS  taking decrements the cage                        (12 -> 11)
+PASS  taking decrements the cage                        (200 -> 199)
 PASS  a tap does not place the product                  (0 -> 0)
 PASS  holding place stocks the slot                     (0 -> 1)
 PASS  placing consumes one held item                    (1 -> 0)
@@ -162,7 +162,7 @@ src/
     ShelfUnit.ts         Double-sided supermarket gondola + slot anchors
     ShelfStock.ts        Placed products: one InstancedMesh per SKU
     StockPreview.ts      Instanced ghost packs and shelf-edge colour bands
-    CageContents.ts      The stock sitting inside the roll cage
+    CageContents.ts      Cage inventory counts + the sample of packs it draws
     RollCage.ts          Towed stock cage
     packMesh.ts          Shared pack meshes and per-SKU materials
     facings.ts           Where each facing sits within a slot
@@ -201,6 +201,11 @@ These were chosen up front and the code assumes them:
 - **Facings are tracked individually**, and you fill the empty facing nearest
   your aim. Filling sequentially from one end of a 2 m bay meant the product
   landed up to a metre from the crosshair, which reads as a bug.
+- **The cage's inventory is counts; only a sample is drawn.** It holds 200 packs
+  but physically fits a dozen, so the visible packs are dealt round-robin from
+  the counts and reused in place. Drawing all 200 would clip them through each
+  other and cost more draw calls than the rest of the shop. This is why taking
+  one pack of four products does not visibly change the cage.
 - **View models render in a second pass** over a cleared depth buffer. As camera
   children they were swallowed by the shelving whenever the player stood close
   enough to fill it.
@@ -213,6 +218,8 @@ These were chosen up front and the code assumes them:
   `GROUND_DAMPING`, `LOOK_SENSITIVITY`.
 - Cage handling: `RollCage.ts` — `TOW_DISTANCE`, `POSITION_LAMBDA`,
   `ROTATION_LAMBDA`.
+- Cage load: `Game.ts` — `CAGE_TOTAL_ITEMS` (how many packs ride in it) and
+  `CAGE_SKU_COUNT` (how many distinct products they are split across).
 - Shop shape: `World.ts` — `GONDOLA_X`, `GONDOLA_LENGTH`, `BAYS_PER_UNIT`, and
   `SHOP` in `core/constants.ts`.
 - Which products go where: `World.ts` — `SHOP_SEED`. Change it for a different
@@ -244,8 +251,9 @@ separately instead of being part of the JS bundle.
 ## Known gaps
 
 - **No game around the loop**: no timer, no score, no end of shift, no restart.
-  The cage never runs out in practice (12 items), and `Interaction.placed` is
-  counted but unused.
+  The cage holds 200 packs and never runs out in practice — 200 is far more than
+  a shift's worth of 2364 facings — and `Interaction.placed` is counted but
+  unused.
 - The cage is towed, not pushed. Because it follows you, walking back to it is
   free — which weakens the two-item carry limit that the design leans on.
   Making the cage a body you push and leave behind is M5, and it is what will

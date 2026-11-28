@@ -94,7 +94,7 @@ export class RollCage {
     }
 
     // Cardboard liner in the base of the cage. The stock itself is added by
-    // CageContents, which needs the packs to be individually raycastable.
+    // CageContents, which lays out a visible sample of the packs it holds.
     addBox(
       this.group,
       materials.cardboard,

@@ -25,9 +25,9 @@ import { RollCage } from '../world/RollCage';
 import { applyRoomEnvironment } from '../world/environment';
 import { World } from '../world/World';
 
-/** Distinct products in the cage, and how many of each. */
+/** How many packs ride in the cage, spread across how many distinct products. */
+const CAGE_TOTAL_ITEMS = 200;
 const CAGE_SKU_COUNT = 4;
-const CAGE_ITEMS_PER_SKU = 3;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -360,16 +360,24 @@ export class Game {
 }
 
 /**
- * Fills the cage with products the shop actually needs.
+ * Fills the cage with products the shop actually needs, split evenly between
+ * them.
  *
- * Deliberately generous for now: enough stock to make testing the loop pleasant
- * without walking back constantly. Balancing the load against the shift length
- * is an M4 concern.
+ * Deliberately generous: enough stock that a shift is about walking and placing
+ * rather than shuttling back for more. Balancing the load against the shift
+ * length is an M4 concern.
  */
 function buildCageLoad(planogram: Planogram): SkuId[] {
+  const skus = mostNeededSkus(planogram, CAGE_SKU_COUNT);
   const load: SkuId[] = [];
-  for (const skuId of mostNeededSkus(planogram, CAGE_SKU_COUNT)) {
-    for (let i = 0; i < CAGE_ITEMS_PER_SKU; i += 1) load.push(skuId);
-  }
+
+  const perSku = Math.floor(CAGE_TOTAL_ITEMS / Math.max(skus.length, 1));
+  const remainder = CAGE_TOTAL_ITEMS % Math.max(skus.length, 1);
+
+  skus.forEach((skuId, index) => {
+    const count = perSku + (index < remainder ? 1 : 0);
+    for (let i = 0; i < count; i += 1) load.push(skuId);
+  });
+
   return load;
 }

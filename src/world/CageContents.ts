@@ -1,70 +1,54 @@
 import { Group, type Mesh } from 'three';
-import type { SkuId } from '../data/skus';
-import { createPackMesh } from './packMesh';
+import { getSku, type SkuId } from '../data/skus';
+import { createPackMesh, packMaterial } from './packMesh';
+import { packGeometry } from './StockPreview';
 
-export interface CageItem {
-  readonly id: number;
-  readonly skuId: SkuId;
-  readonly mesh: Mesh;
-}
-
-/** Pack base heights for the two layers inside the cage. */
+/** Pack base heights for the two display layers inside the cage. */
 const LAYER_HEIGHTS = [0.17, 0.78];
 /** Grid offsets within the cage footprint, in the cage's local space. */
 const COLUMNS = [-0.26, 0, 0.26];
 const ROWS = [-0.18, 0.18];
 
-const CAPACITY = LAYER_HEIGHTS.length * COLUMNS.length * ROWS.length;
+/** How many packs visibly fit in the cage, regardless of how many it holds. */
+const DISPLAY_SLOTS = LAYER_HEIGHTS.length * COLUMNS.length * ROWS.length;
 
 /**
  * The stock sitting inside the roll cage.
  *
- * Items are real meshes rather than instances because there are only twelve and
- * they have to be individually raycastable to be picked up, and individually
- * removable when they are.
+ * The inventory is a count per product. The meshes in the cage are only a
+ * *sample* of it: 200 packs cannot be shown in a 0.86 m frame -- they would not
+ * fit, and at one draw call each they would cost more than the entire shop. So
+ * the dozen visible packs stand in for the stack and are re-dealt from the
+ * counts whenever those change.
+ *
+ * They no longer need to be individually raycastable: taking stock is
+ * proximity-based (see Interaction), so nothing picks them by ray.
  */
 export class CageContents {
-  private readonly items: CageItem[] = [];
-  private nextId = 1;
+  /** Remaining packs per product, in the order the products were loaded. */
+  private readonly stock = new Map<SkuId, number>();
+  /** The visible packs, reused in place so taking does not churn the graph. */
+  private readonly display: Mesh[] = [];
 
   constructor(
     private readonly parent: Group,
     load: readonly SkuId[],
   ) {
-    let slot = 0;
-
-    for (const skuId of load.slice(0, CAPACITY)) {
-      const layer = Math.floor(slot / (COLUMNS.length * ROWS.length));
-      const withinLayer = slot % (COLUMNS.length * ROWS.length);
-      const column = withinLayer % COLUMNS.length;
-      const row = Math.floor(withinLayer / COLUMNS.length);
-
-      const mesh = createPackMesh(skuId);
-      const dims = mesh.scale;
-      mesh.position.set(
-        COLUMNS[column] ?? 0,
-        (LAYER_HEIGHTS[layer] ?? 0.17) + dims.y / 2,
-        ROWS[row] ?? 0,
-      );
-      // A touch of yaw so the cage does not look like a spreadsheet.
-      mesh.rotation.y = (column - row) * 0.12;
-
-      const item: CageItem = { id: this.nextId, skuId, mesh };
-      this.nextId += 1;
-      mesh.userData.cageItemId = item.id;
-
-      this.items.push(item);
-      this.parent.add(mesh);
-      slot += 1;
+    for (const skuId of load) {
+      this.stock.set(skuId, (this.stock.get(skuId) ?? 0) + 1);
     }
+    this.refreshDisplay();
   }
 
+  /** Total packs left, across every product. */
   get count(): number {
-    return this.items.length;
+    let total = 0;
+    for (const left of this.stock.values()) total += left;
+    return total;
   }
 
   get isEmpty(): boolean {
-    return this.items.length === 0;
+    return this.stock.size === 0;
   }
 
   /**
@@ -72,26 +56,97 @@ export class CageContents {
    * counts. This is what the player selects between.
    */
   distinctSkus(): Array<{ skuId: SkuId; count: number }> {
-    const order: SkuId[] = [];
-    const counts = new Map<SkuId, number>();
+    return Array.from(this.stock, ([skuId, count]) => ({ skuId, count }));
+  }
 
-    for (const item of this.items) {
-      if (!counts.has(item.skuId)) order.push(item.skuId);
-      counts.set(item.skuId, (counts.get(item.skuId) ?? 0) + 1);
+  /** Removes one pack of a product. Returns it, or null if there were none. */
+  takeSku(skuId: SkuId): SkuId | null {
+    const left = this.stock.get(skuId);
+    if (left === undefined) return null;
+
+    if (left <= 1) this.stock.delete(skuId);
+    else this.stock.set(skuId, left - 1);
+
+    this.refreshDisplay();
+    return skuId;
+  }
+
+  /**
+   * Which products the visible slots should show.
+   *
+   * Dealt round-robin, so a cage of four products reads as three of each rather
+   * than twelve of whichever was loaded first. When the inventory is smaller
+   * than the display, the surplus slots are simply left empty.
+   */
+  private sample(): SkuId[] {
+    const entries = Array.from(this.stock, ([skuId, left]) => ({ skuId, left }));
+    const shown: SkuId[] = [];
+
+    while (shown.length < DISPLAY_SLOTS) {
+      let dealt = false;
+      for (const entry of entries) {
+        if (shown.length >= DISPLAY_SLOTS) break;
+        if (entry.left <= 0) continue;
+        shown.push(entry.skuId);
+        entry.left -= 1;
+        dealt = true;
+      }
+      if (!dealt) break;
     }
 
-    return order.map((skuId) => ({ skuId, count: counts.get(skuId) ?? 0 }));
+    return shown;
   }
 
-  /** Removes one item of a product from the cage. */
-  takeSku(skuId: SkuId): CageItem | null {
-    const index = this.items.findIndex((item) => item.skuId === skuId);
-    if (index === -1) return null;
+  private refreshDisplay(): void {
+    const shown = this.sample();
 
-    const [item] = this.items.splice(index, 1);
-    if (!item) return null;
+    for (let slot = 0; slot < DISPLAY_SLOTS; slot += 1) {
+      const skuId = shown[slot];
+      let mesh = this.display[slot];
 
-    this.parent.remove(item.mesh);
-    return item;
+      if (skuId === undefined) {
+        if (mesh) mesh.visible = false;
+        continue;
+      }
+
+      if (!mesh) {
+        mesh = createPackMesh(skuId);
+        this.display[slot] = mesh;
+        this.parent.add(mesh);
+      } else if (mesh.userData.skuId !== skuId) {
+        // Same pack, different product. Geometry and materials are shared per
+        // SKU, so this allocates nothing.
+        applySku(mesh, skuId);
+      }
+
+      // Always re-seat: a pack of a different product has a different height.
+      seat(mesh, slot);
+      mesh.visible = true;
+    }
   }
+}
+
+/** Lays a pack into one of the display slots of the cage grid. */
+function seat(mesh: Mesh, slot: number): void {
+  const perLayer = COLUMNS.length * ROWS.length;
+  const layer = Math.floor(slot / perLayer);
+  const withinLayer = slot % perLayer;
+  const column = withinLayer % COLUMNS.length;
+  const row = Math.floor(withinLayer / COLUMNS.length);
+
+  mesh.position.set(
+    COLUMNS[column] ?? 0,
+    (LAYER_HEIGHTS[layer] ?? 0.17) + mesh.scale.y / 2,
+    ROWS[row] ?? 0,
+  );
+  // A touch of yaw so the cage does not look like a spreadsheet.
+  mesh.rotation.y = (column - row) * 0.12;
+}
+
+function applySku(mesh: Mesh, skuId: SkuId): void {
+  const sku = getSku(skuId);
+  mesh.geometry = packGeometry(sku.shape);
+  mesh.material = packMaterial(skuId);
+  mesh.scale.set(sku.dims[0], sku.dims[1], sku.dims[2]);
+  mesh.userData.skuId = skuId;
 }

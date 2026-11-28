@@ -116,6 +116,19 @@ export class Carry {
     return item.skuId;
   }
 
+  /**
+   * Removes the pack to place on a shelf: the product the slot wants if you are
+   * holding one, otherwise whatever is on top.
+   *
+   * Falling back to the top item is what makes a *wrong* placement possible, so
+   * a mistake has to be a deliberate one -- you cannot mis-stock a slot while
+   * holding its product.
+   */
+  takeForSlot(expected: SkuId): SkuId | null {
+    if (this.takeMatching(expected)) return expected;
+    return this.takeTop();
+  }
+
   clear(): void {
     for (const item of this.held) item.mesh.removeFromParent();
     this.held.length = 0;

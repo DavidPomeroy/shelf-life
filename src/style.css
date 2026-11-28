@@ -151,6 +151,42 @@ body[data-pointer-locked='true'] #crosshair {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
+/* --- Score ------------------------------------------------------------ */
+
+#score {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.6rem;
+  background: rgba(10, 13, 18, 0.72);
+  pointer-events: none;
+}
+
+#score-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: #7ddc8a;
+}
+
+#score-value[data-sign='negative'] {
+  color: #ef4444;
+}
+
+#score-value[data-sign='zero'] {
+  color: #cbd5e1;
+}
+
+#score-detail {
+  font-size: 0.72rem;
+  color: #9fb0c4;
+}
+
 /* --- Debug frame readout --------------------------------------------- */
 
 #stats {

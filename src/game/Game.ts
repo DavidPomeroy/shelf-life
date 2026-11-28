@@ -17,9 +17,10 @@ import { DebugPanel, type CameraMode, type TeleportTarget } from '../debug/Debug
 import { Player } from '../entities/Player';
 import { Carry } from './Carry';
 import { Interaction } from './Interaction';
-import { mostNeededSkus, type Planogram } from './Planogram';
+import { firstProducts, type Planogram } from './Planogram';
 import type { SkuId } from '../data/skus';
 import { PromptHud } from '../ui/PromptHud';
+import { Scoring } from './Scoring';
 import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
 import { applyRoomEnvironment } from '../world/environment';
@@ -27,7 +28,7 @@ import { World } from '../world/World';
 
 /** How many packs ride in the cage, spread across how many distinct products. */
 const CAGE_TOTAL_ITEMS = 200;
-const CAGE_SKU_COUNT = 4;
+const CAGE_PRODUCTS = 20;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -45,6 +46,7 @@ const TELEPORTS: Record<
   'aisle-left': { position: [-4.2, 1, 7], lookAt: [-4.2, 1, -7] },
   'aisle-right': { position: [4.2, 1, 7], lookAt: [4.2, 1, -7] },
   'back-aisle': { position: [0, 1, -8.4], lookAt: [0, 1, 6] },
+  overstock: { position: [-4.1, 1, -8.2], lookAt: [-2.4, 0.9, -8.8] },
 };
 
 /**
@@ -71,6 +73,8 @@ export class Game {
   private readonly carry: Carry;
   private readonly interaction: Interaction;
   private readonly hud: PromptHud;
+  /** Points for the shift. Engine-free, so it is cheap to reason about. */
+  private readonly scoring = new Scoring();
   private readonly loop: Loop;
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
@@ -144,6 +148,7 @@ export class Game {
       cage: this.cage,
       cageContents: this.cageContents,
       hud: this.hud,
+      scoring: this.scoring,
     });
 
     this.orbit = new OrbitControls(this.camera, canvas);
@@ -197,6 +202,8 @@ export class Game {
     carried: readonly SkuId[];
     cage: Array<{ skuId: string; count: number }>;
     cageRemaining: number;
+    score: { score: number; correct: number; wrong: number; overstocked: number };
+    overstock: number;
     shop: { bays: number; slots: number; facings: number; filled: number };
   } {
     const p = this.player.position;
@@ -213,6 +220,8 @@ export class Game {
       carried: this.carry.skus,
       cage: this.cageContents.distinctSkus(),
       cageRemaining: this.cageContents.count,
+      score: this.scoring.summary,
+      overstock: this.world.overstock.total,
       shop: {
         bays: this.world.planogram.bays.length,
         slots: this.world.planogram.slots.length,
@@ -260,6 +269,7 @@ export class Game {
       // guaranteed to match the camera the player is actually looking through.
       this.carry.update(frameDt, this.camera);
       this.interaction.update(frameDt);
+      this.hud.setScore(this.scoring.summary);
     } else {
       this.orbit.update();
     }
@@ -300,6 +310,30 @@ export class Game {
       y: anchor.position.y + 0.2,
       z: anchor.position.z,
     }));
+  }
+
+  /**
+   * Dev helper: stand the player in the aisle in front of a slot, facing it.
+   *
+   * The verify harness needs a deterministic way to reach a slot whose product
+   * is in the cage. Now that the cage carries one contiguous run of shelf rather
+   * than a scatter of the most-needed products, walking into the nearest shelf
+   * no longer guarantees finding a match.
+   */
+  debugStandAtSlot(slotId: string): boolean {
+    const picker = this.world.slotPickers.find((entry) => entry.slot.id === slotId);
+    if (!picker) return false;
+
+    const { anchor } = picker;
+    const stand = anchor.position.clone();
+    stand.x += anchor.side * 1.3;
+    stand.y = 0.9;
+
+    this.player.teleport(stand);
+    this.player.faceTowards(anchor.position);
+    // Keep the cage within reach, since taking stock is proximity-based.
+    this.cage.reset(stand, this.player.yaw);
+    return true;
   }
 
   private setCameraMode(mode: CameraMode): void {
@@ -360,24 +394,30 @@ export class Game {
 }
 
 /**
- * Fills the cage with products the shop actually needs, split evenly between
- * them.
+ * Fills the cage with the products of the first stretch of shelf.
  *
- * Deliberately generous: enough stock that a shift is about walking and placing
- * rather than shuttling back for more. Balancing the load against the shift
- * length is an M4 concern.
+ * Ten of each, deliberately: slot capacities run from 7 to 20 facings, so ten
+ * packs of a seven-facing product leaves three over. That surplus is what makes
+ * the overstock cage part of the loop rather than decoration.
  */
 function buildCageLoad(planogram: Planogram): SkuId[] {
-  const skus = mostNeededSkus(planogram, CAGE_SKU_COUNT);
+  const products = firstProducts(planogram, CAGE_PRODUCTS);
   const load: SkuId[] = [];
+  if (products.length === 0) return load;
 
-  const perSku = Math.floor(CAGE_TOTAL_ITEMS / Math.max(skus.length, 1));
-  const remainder = CAGE_TOTAL_ITEMS % Math.max(skus.length, 1);
+  const perProduct = Math.floor(CAGE_TOTAL_ITEMS / products.length);
+  for (const skuId of products) {
+    for (let i = 0; i < perProduct; i += 1) load.push(skuId);
+  }
 
-  skus.forEach((skuId, index) => {
-    const count = perSku + (index < remainder ? 1 : 0);
-    for (let i = 0; i < count; i += 1) load.push(skuId);
-  });
+  // Top up to exactly the target, in case it does not divide evenly.
+  let index = 0;
+  while (load.length < CAGE_TOTAL_ITEMS) {
+    const skuId = products[index % products.length];
+    if (!skuId) break;
+    load.push(skuId);
+    index += 1;
+  }
 
   return load;
 }

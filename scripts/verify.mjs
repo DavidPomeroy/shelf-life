@@ -255,40 +255,39 @@ await new Promise((r) => setTimeout(r, 300));
 const slots = JSON.parse(
   await evaluate('JSON.stringify(window.__shelfLife.game.debugSlotPositions())'),
 );
-const near = await readState();
-const eye = { x: near.player.x, y: near.player.y + 0.75, z: near.player.z };
-const cageSkus = near.cage.map((entry) => entry.skuId);
+const cageSkus = (await readState()).cage.map((entry) => entry.skuId);
 
-const reachable = slots
-  .map((slot) => ({
-    ...slot,
-    distance: Math.hypot(slot.x - eye.x, slot.y - eye.y, slot.z - eye.z),
-  }))
-  .filter((slot) => slot.distance <= 2.6)
-  .sort((a, b) => a.distance - b.distance);
+// The cage now carries one contiguous run of shelf rather than a scatter of the
+// most-needed products, so the slot it can supply has to be chosen rather than
+// found by walking into the nearest gondola.
+const matchSlot = slots.find((slot) => cageSkus.includes(slot.skuId));
 
-const matchSlot = reachable.find((slot) => cageSkus.includes(slot.skuId));
-const wrongSlot = reachable.find(
-  (slot) => !cageSkus.includes(slot.skuId) && slot.distance <= 2.4,
+check(
+  'the cage carries stock for one of the shop slots',
+  Boolean(matchSlot),
+  matchSlot ? `${matchSlot.skuId} for slot ${matchSlot.id}` : 'no overlap',
 );
 
+/** Points the view at a world position from wherever the player is now. */
 const aimAt = async (point) => {
+  const now = await readState();
+  const eye = { x: now.player.x, y: now.player.y + 0.75, z: now.player.z };
   const dx = point.x - eye.x;
   const dy = point.y - eye.y;
   const dz = point.z - eye.z;
   const yaw = Math.atan2(-dx, -dz);
   const pitch = Math.asin(dy / Math.hypot(dx, dy, dz));
   await evaluate(`window.__shelfLife.game.debugSetView(${yaw}, ${pitch})`);
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 220));
 };
 
-check(
-  'a reachable slot needs something the cage holds',
-  Boolean(matchSlot),
-  matchSlot ? `${matchSlot.skuId} at ${matchSlot.distance.toFixed(2)} m` : 'none reachable',
-);
-
 if (matchSlot) {
+  // Stand in front of the slot so the towed cage is within reach of it.
+  await evaluate(
+    `window.__shelfLife.game.debugStandAtSlot(${JSON.stringify(matchSlot.id)})`,
+  );
+  await new Promise((r) => setTimeout(r, 500));
+
   // Select that product in the cage with its number key, then take it.
   await pressKey(`Digit${cageSkus.indexOf(matchSlot.skuId) + 1}`);
   const beforeTake = await readState();
@@ -334,18 +333,69 @@ if (matchSlot) {
     afterPlace.carried.length === beforePlace.carried.length - 1,
     `${beforePlace.carried.length} -> ${afterPlace.carried.length}`,
   );
-}
-
-if (wrongSlot) {
-  await aimAt(wrongSlot);
-  const beforeWrong = await readState();
-  await holdMouse(900);
-  const afterWrong = await readState();
   check(
-    'the wrong product cannot be placed',
-    afterWrong.shop.filled === beforeWrong.shop.filled,
-    `slot wants ${wrongSlot.skuId}, filled ${beforeWrong.shop.filled} -> ${afterWrong.shop.filled}`,
+    'a correct placement scores a point',
+    afterPlace.score.score === beforePlace.score.score + 1,
+    `score ${beforePlace.score.score} -> ${afterPlace.score.score}`,
   );
+
+  // --- The wrong product (M4) ---------------------------------------------
+  // Same slot, a product that is not its own. This is now allowed, and it costs
+  // a point, which is the whole difference from the old behaviour.
+  const otherSku = cageSkus.find((id) => id !== matchSlot.skuId);
+  if (otherSku) {
+    await pressKey(`Digit${cageSkus.indexOf(otherSku) + 1}`);
+    await pressKey('KeyE');
+    await until((s) => s.carried.includes(otherSku), 'the wrong product to be taken');
+
+    await aimAt(matchSlot);
+    const beforeWrong = await readState();
+    await holdMouse(900);
+    const afterWrong = await readState();
+
+    check(
+      'the wrong product is allowed onto the shelf',
+      afterWrong.shop.filled === beforeWrong.shop.filled + 1,
+      `${otherSku} on ${matchSlot.skuId}'s slot, filled ${beforeWrong.shop.filled} -> ${afterWrong.shop.filled}`,
+    );
+    check(
+      'an incorrect placement costs a point',
+      afterWrong.score.score === beforeWrong.score.score - 1,
+      `score ${beforeWrong.score.score} -> ${afterWrong.score.score}`,
+    );
+    check(
+      'the mistake is counted as wrong',
+      afterWrong.score.wrong === beforeWrong.score.wrong + 1,
+      `${beforeWrong.score.wrong} -> ${afterWrong.score.wrong} wrong`,
+    );
+
+    // --- Overstock (M4) ---------------------------------------------------
+    // Fill both hands, then put one into the cage by the door.
+    await pressKey('KeyE');
+    await until((s) => s.carried.length >= 1, 'stock in hand for the overstock test');
+    const beforeDeposit = await readState();
+
+    await evaluate("window.__shelfLife.game.teleport('overstock')");
+    await new Promise((r) => setTimeout(r, 700));
+    await holdMouse(900);
+    const afterDeposit = await readState();
+
+    check(
+      'the overstock cage takes surplus stock',
+      afterDeposit.overstock === beforeDeposit.overstock + 1,
+      `${beforeDeposit.overstock} -> ${afterDeposit.overstock} in overstock`,
+    );
+    check(
+      'overstocking consumes a held item',
+      afterDeposit.carried.length === beforeDeposit.carried.length - 1,
+      `${beforeDeposit.carried.length} -> ${afterDeposit.carried.length}`,
+    );
+    check(
+      'overstocking is not scored',
+      afterDeposit.score.score === beforeDeposit.score.score,
+      `score stayed at ${afterDeposit.score.score}`,
+    );
+  }
 }
 
 await evaluate("document.body.dataset.pointerLocked = 'true'");
@@ -365,6 +415,19 @@ check(
   'every bay has one slot per shelf level',
   booted.shop.slots === booted.shop.bays * 4,
   `${booted.shop.slots} slots / ${booted.shop.bays} bays = ${booted.shop.slots / booted.shop.bays} per bay`,
+);
+
+const products = JSON.parse(
+  await evaluate(`JSON.stringify((() => {
+    const slots = window.__shelfLife.game.world.planogram.slots;
+    const ids = slots.map((slot) => slot.skuId);
+    return { slots: ids.length, unique: new Set(ids).size };
+  })())`),
+);
+check(
+  'every slot holds a different product',
+  products.slots === products.unique,
+  `${products.unique} products across ${products.slots} slots`,
 );
 
 console.log(results.map((r) => r.line).join('\n'));

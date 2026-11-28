@@ -17,6 +17,7 @@ import { packGeometry } from '../world/StockPreview';
 import type { SlotPicker, World } from '../world/World';
 import type { Carry } from './Carry';
 import type { PlanogramSlot } from './Planogram';
+import type { Scoring } from './Scoring';
 import type { PromptHud } from '../ui/PromptHud';
 
 /** How far the player can reach to take or place. */
@@ -25,6 +26,8 @@ const REACH = 2.8;
 const CAGE_REACH = 2.2;
 /** Seconds of holding the place button to commit. This *is* the game's cost. */
 const PLACE_TIME = 0.5;
+/** Stand-in for a slot id when the aimed target is the overstock cage. */
+const OVERSTOCK_HOLD_ID = '@overstock';
 
 const UP = new Vector3(0, 1, 0);
 
@@ -39,7 +42,13 @@ export interface InteractionDeps {
   readonly cage: RollCage;
   readonly cageContents: CageContents;
   readonly hud: PromptHud;
+  readonly scoring: Scoring;
 }
+
+/** What the crosshair is on. */
+type Target =
+  | { kind: 'slot'; picker: SlotPicker; point: Vector3 }
+  | { kind: 'overstock'; point: Vector3 };
 
 /**
  * The core verb: take stock out of the cage, put it on the shelf.
@@ -47,11 +56,12 @@ export interface InteractionDeps {
  * Placement is deliberately a *held* action rather than a click. Time is the
  * only real cost in this game, so the cost of filling a slot has to be
  * time-in-the-world, not time-spent-clicking.
+ *
+ * Putting the wrong product on a shelf is allowed. It costs a point and it
+ * occupies a facing, which is a real consequence; refusing the action would be a
+ * cheaper lesson and a less interesting one.
  */
 export class Interaction {
-  /** Facings placed since the shift started. */
-  placed = 0;
-
   private readonly raycaster = new Raycaster();
   private readonly screenCentre = new Vector2(0, 0);
   private readonly preview: Mesh;
@@ -59,7 +69,7 @@ export class Interaction {
 
   private previewSku: SkuId | null = null;
   private holdProgress = 0;
-  private holdSlotId: string | null = null;
+  private holdTargetId: string | null = null;
   /** Index into the cage's distinct products. */
   private selectedIndex = 0;
 
@@ -108,11 +118,17 @@ export class Interaction {
       this.selectedIndex = 0;
     }
 
-    // The shelf prompt wins when both are available: if you are looking at a
-    // slot, that is what you are trying to do.
-    const slotTarget = this.pickSlot();
-    if (slotTarget) {
-      this.updatePlacement(slotTarget, dt, hud);
+    const target = this.pickTarget();
+
+    // Aiming at a shelf or the overstock cage wins over the cage prompt: if you
+    // are looking at something, that is what you are trying to do.
+    if (target?.kind === 'slot') {
+      this.updatePlacement(target, dt, hud);
+      return;
+    }
+
+    if (target?.kind === 'overstock') {
+      this.updateOverstock(dt, hud);
       return;
     }
 
@@ -146,46 +162,60 @@ export class Interaction {
       return;
     }
 
+    // Red now means "this will cost you", not "you cannot do this".
     this.showPreview(slot, facing, hasMatch ? GREEN : RED);
 
-    if (!hasMatch) {
-      hud.show(
-        carry.isEmpty
-          ? `Needs ${wanted.brand} ${wanted.name}`
-          : `Wrong product — this slot needs ${wanted.name}`,
-        'bad',
-      );
+    if (carry.isEmpty) {
+      hud.show(`This slot needs ${wanted.brand} ${wanted.name}`, 'info');
       this.resetHold();
       return;
     }
 
     if (!input.isMouseDown(0)) {
-      hud.show(`Hold left mouse — place ${wanted.name}`, 'good');
+      hud.show(
+        hasMatch
+          ? `Hold left mouse — place ${wanted.name}`
+          : `Wrong product — this slot needs ${wanted.name}`,
+        hasMatch ? 'good' : 'bad',
+      );
       this.resetHold();
       return;
     }
 
     // Holding. Progress resets if the player slides to a different slot, so
     // you cannot drag the reticle around and bank progress across slots.
-    if (this.holdSlotId !== slot.id) {
-      this.holdSlotId = slot.id;
+    if (this.holdTargetId !== slot.id) {
+      this.holdTargetId = slot.id;
       this.holdProgress = 0;
     }
     this.holdProgress += dt / PLACE_TIME;
 
     if (this.holdProgress >= 1) {
-      this.commit(slot, facing);
+      this.commit(slot, facing, hasMatch);
     } else {
-      hud.show(`Placing ${wanted.name}…`, 'good', this.holdProgress);
+      hud.show(
+        hasMatch ? `Placing ${wanted.name}…` : 'Placing the wrong product…',
+        hasMatch ? 'good' : 'bad',
+        this.holdProgress,
+      );
     }
   }
 
-  private commit(slot: PlanogramSlot, facingIndex: number): void {
-    const { carry, world } = this.deps;
+  private commit(slot: PlanogramSlot, facingIndex: number, hasMatch: boolean): void {
+    const { carry, world, scoring, hud } = this.deps;
 
-    if (!world.shelfStock.placeFacing(slot, facingIndex)) {
-      // Should not happen: capacity is preallocated from the same planogram.
-      console.warn(`[interaction] no stock instance left for slot ${slot.id}`);
+    // The matching product if we have it, otherwise whatever is on top: a
+    // deliberate mistake, not an accident of hand order.
+    const placedSku = carry.takeForSlot(slot.skuId);
+    if (!placedSku) {
+      this.resetHold();
+      return;
+    }
+
+    if (!world.shelfStock.placePack(placedSku, slot, facingIndex)) {
+      // Should not happen: each shape is preallocated to every facing in the shop.
+      console.warn(`[interaction] no stock instance left for ${placedSku}`);
+      carry.add(placedSku);
       this.resetHold();
       return;
     }
@@ -193,11 +223,74 @@ export class Interaction {
     slot.taken[facingIndex] = true;
     slot.filled += 1;
     world.stockPreview.hideFacing(slot.id, facingIndex);
-    carry.takeMatching(slot.skuId);
 
-    this.placed += 1;
+    const placed = getSku(placedSku);
+    scoring.place(slot.skuId, placedSku);
+
+    hud.show(
+      hasMatch ? `+1 — ${placed.name}` : `-1 — ${placed.name} does not go here`,
+      hasMatch ? 'good' : 'bad',
+    );
+
     this.clearPreview();
     this.resetHold();
+  }
+
+  /** Standing at the overstock cage with something to put down. */
+  private updateOverstock(dt: number, hud: PromptHud): void {
+    const { input, carry, world, scoring } = this.deps;
+    this.clearPreview();
+
+    if (carry.isEmpty) {
+      hud.show('Overstock — nothing in hand', 'info');
+      this.resetHold();
+      return;
+    }
+
+    const top = carry.peek();
+    if (!top) return;
+    const sku = getSku(top);
+
+    if (!input.isMouseDown(0)) {
+      hud.show(`Hold left mouse — put ${sku.name} in overstock`, 'info');
+      this.resetHold();
+      return;
+    }
+
+    if (this.holdTargetId !== OVERSTOCK_HOLD_ID) {
+      this.holdTargetId = OVERSTOCK_HOLD_ID;
+      this.holdProgress = 0;
+    }
+    this.holdProgress += dt / PLACE_TIME;
+
+    if (this.holdProgress >= 1) {
+      const taken = carry.takeTop();
+      if (taken) {
+        world.overstock.deposit(taken);
+        scoring.overstock();
+      }
+      this.resetHold();
+    } else {
+      hud.show(`Overstocking ${sku.name}…`, 'info', this.holdProgress);
+    }
+  }
+
+  /** What the crosshair is on: a shelf slot, the overstock cage, or nothing. */
+  private pickTarget(): Target | null {
+    const meshes = this.deps.world.pickerMeshes;
+    if (meshes.length === 0) return null;
+
+    const hit = this.raycaster.intersectObjects(meshes, false)[0];
+    if (!hit) return null;
+
+    const picker = hit.object.userData.slotPicker as SlotPicker | undefined;
+    if (picker) return { kind: 'slot', picker, point: hit.point };
+
+    if (hit.object.userData.overstock === true) {
+      return { kind: 'overstock', point: hit.point };
+    }
+
+    return null;
   }
 
   /** True when the player is standing close enough to reach into the cage. */
@@ -248,19 +341,6 @@ export class Interaction {
     hud.show(`E — take ${sku.brand} ${sku.name} (${selected.count} left)${hint}`, 'info');
   }
 
-  private pickSlot(): { picker: SlotPicker; point: Vector3 } | null {
-    const meshes = this.deps.world.pickerMeshes;
-    if (meshes.length === 0) return null;
-
-    const hit = this.raycaster.intersectObjects(meshes, false)[0];
-    if (!hit) return null;
-
-    const picker = hit.object.userData.slotPicker as SlotPicker | undefined;
-    if (!picker) return null;
-
-    return { picker, point: hit.point };
-  }
-
   /**
    * Which empty facing is closest to where the player is pointing.
    *
@@ -291,7 +371,7 @@ export class Interaction {
     return best;
   }
 
-  /** Shows a tinted copy of the held pack where it would land. */
+  /** Shows a tinted copy of the pack where it would land. */
   private showPreview(slot: PlanogramSlot, facingIndex: number, tint: Color): void {
     const transform = this.deps.world.shelfStock.facingTransform(slot, facingIndex);
     if (!transform) {
@@ -318,6 +398,6 @@ export class Interaction {
 
   private resetHold(): void {
     this.holdProgress = 0;
-    this.holdSlotId = null;
+    this.holdTargetId = null;
   }
 }

@@ -1,4 +1,5 @@
 import { getSku, type SkuId } from '../data/skus';
+import type { ScoreSummary } from '../game/Scoring';
 
 export type PromptTone = 'info' | 'good' | 'bad';
 
@@ -14,8 +15,11 @@ export class PromptHud {
   private readonly bar: HTMLElement | null;
   private readonly fill: HTMLElement | null;
   private readonly carried: HTMLElement | null;
+  private readonly scoreValue: HTMLElement | null;
+  private readonly scoreDetail: HTMLElement | null;
 
   private lastCarriedSignature = '';
+  private lastScoreSignature = '';
 
   constructor(root: ParentNode = document) {
     this.prompt = root.querySelector<HTMLElement>('#prompt');
@@ -23,6 +27,8 @@ export class PromptHud {
     this.bar = root.querySelector<HTMLElement>('#prompt-bar');
     this.fill = root.querySelector<HTMLElement>('#prompt-fill');
     this.carried = root.querySelector<HTMLElement>('#carried');
+    this.scoreValue = root.querySelector<HTMLElement>('#score-value');
+    this.scoreDetail = root.querySelector<HTMLElement>('#score-detail');
   }
 
   /**
@@ -71,5 +77,25 @@ export class PromptHud {
         return chip;
       }),
     );
+  }
+
+  /**
+   * Renders the running score. Called every frame, so it bails out unless
+   * something actually changed.
+   */
+  setScore(summary: ScoreSummary): void {
+    if (!this.scoreValue || !this.scoreDetail) return;
+
+    const signature = `${summary.score}|${summary.correct}|${summary.wrong}|${summary.overstocked}`;
+    if (signature === this.lastScoreSignature) return;
+    this.lastScoreSignature = signature;
+
+    this.scoreValue.textContent = `${summary.score}`;
+    this.scoreValue.dataset.sign =
+      summary.score < 0 ? 'negative' : summary.score > 0 ? 'positive' : 'zero';
+
+    const parts = [`${summary.correct} right`, `${summary.wrong} wrong`];
+    if (summary.overstocked > 0) parts.push(`${summary.overstocked} overstock`);
+    this.scoreDetail.textContent = parts.join(' · ');
   }
 }

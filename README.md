@@ -9,13 +9,15 @@ Built with **three.js** (rendering) and **Rapier** (physics), bundled by Vite.
 
 ## Status
 
-**Milestone 3 of 7 complete: the core loop is playable.**
+**Milestone 4 of 7, in progress: the loop is now scored.**
 
 You can take stock out of the roll cage (two items at a time), walk to a shelf,
-aim at a slot, and hold to place the product. Correct products snap to the
-shelf, ghosts disappear as facings fill, and the wrong product is refused with a
-red preview and an explanation. What is missing is the *game around* the loop:
-there is no timer, no score, and no end of shift.
+aim at a slot, and hold to place the product. Every slot holds a *different*
+product, so a product has exactly one home. Correct placements score +1; putting
+the wrong product on a shelf is allowed and costs −1. Surplus stock goes into an
+overstock cage by the stockroom door, which scores nothing.
+
+Still missing from M4: the timer and the results screen.
 
 ## Quick start
 
@@ -40,8 +42,9 @@ npm run dev        # http://localhost:5173
 | `Shift` | Hurry |
 | `Space` | Hop (useful for testing ceilings and ledges) |
 | `E` | Take the selected product from the cage |
-| Wheel / `1`–`4` | Change which product you take from the cage |
+| Wheel / `1`–`9` | Change which product you take from the cage |
 | Hold left mouse | Place the held product on the aimed slot |
+| Hold left mouse (at the overstock cage) | Put the held product into overstock |
 | Mouse | Look (click the canvas to capture the pointer, `Esc` to release) |
 | `P` | Toggle the debug orbit camera |
 | `H` | Hide/show the debug panel and frame readout |
@@ -58,35 +61,45 @@ builds). Current output:
 
 ```
 PASS  spawns and settles on the floor   (y=0.917)
-PASS  W walks forward                   (z=0.28)
+PASS  W walks forward                   (z=0.26)
 PASS  stays grounded while walking      (grounded=true)
 PASS  shelving is solid                 (stopped at x=-1.16, shelf face at -1.50)
-PASS  player is not clamped inside the shelf
+PASS  player is not clamped inside the shelf  (x=-1.16)
 PASS  Space jumps                       (y=1.518)
 PASS  lands back at standing height     (y=0.89)
-PASS  P switches to the debug camera
-PASS  P switches back to first person
-PASS  no uncaught exceptions
-PASS  a reachable slot needs something the cage holds  (peas-owl at 1.11 m)
-PASS  E takes the selected product from the cage        (peas-owl)
+PASS  P switches to the debug camera    (orbit)
+PASS  P switches back to first person   (first-person)
+PASS  the cage carries stock for one of the shop slots  (spaghetti-500g for slot 0:0:-1:0)
+PASS  E takes the selected product from the cage        (spaghetti-500g)
 PASS  taking decrements the cage                        (200 -> 199)
 PASS  a tap does not place the product                  (0 -> 0)
 PASS  holding place stocks the slot                     (0 -> 1)
 PASS  placing consumes one held item                    (1 -> 0)
-PASS  the wrong product cannot be placed                (slot wants wheat-crunch, 1 -> 1)
-PASS  planogram is generated for the whole shop  (48 bays, 192 slots, 2364 facings)
+PASS  a correct placement scores a point                (score 0 -> 1)
+PASS  the wrong product is allowed onto the shelf       (longgrain-3kg on spaghetti-500g's slot, 1 -> 2)
+PASS  an incorrect placement costs a point              (score 1 -> 0)
+PASS  the mistake is counted as wrong                   (0 -> 1 wrong)
+PASS  the overstock cage takes surplus stock            (0 -> 1 in overstock)
+PASS  overstocking consumes a held item                 (1 -> 0)
+PASS  overstocking is not scored                        (score stayed at 0)
+PASS  no uncaught exceptions            (none)
+PASS  planogram is generated for the whole shop  (48 bays, 192 slots, 2226 facings)
 PASS  every bay has one slot per shelf level     (192 slots / 48 bays = 4 per bay)
+PASS  every slot holds a different product       (192 products across 192 slots)
 ```
 
 The collision assertion is a real geometric check: the gondola's near face is at
 x = -1.50 and the player capsule has a 0.32 m radius, so stopping at x = -1.16
 is exactly right. The placement checks drive the real verb end to end — selecting
 a cage product with a number key, taking it with `E`, aiming at the slot that
-wants it, and holding the mouse.
+wants it, and holding the mouse. Scoring is asserted on the `Scoring` summary,
+not on the HUD text.
 
-Two dev-only hooks exist for this: `debugSetView(yaw, pitch)` and
-`debugSlotPositions()`, because mouse-look needs genuine pointer-lock deltas
-that a headless browser cannot produce.
+Three dev-only hooks exist for this: `debugSetView(yaw, pitch)`,
+`debugSlotPositions()` and `debugStandAtSlot(id)`, because mouse-look needs
+genuine pointer-lock deltas that a headless browser cannot produce, and because
+the cage now carries one contiguous run of shelf — so the harness has to stand in
+front of the right slot rather than walk into the nearest gondola.
 
 > **Note on headless rAF:** Chrome only services `requestAnimationFrame` when the
 > tab is being composited. The harness activates the tab and starts a screencast
@@ -149,19 +162,22 @@ src/
     random.ts            Seeded PRNG, so a seed reproduces a shop
     textures.ts          Procedural canvas textures (floor, cardboard, mesh, metal)
   data/
-    skus.ts              The product catalogue: 20 SKUs in 5 categories
+    skus.ts              The catalogue: 192 products, generated from 60 lines
   game/
     Game.ts              Composition root: owns everything, defines update order
     Planogram.ts         Seeded slot->product assignment. Pure, no engine imports
+    Scoring.ts           +1 right, -1 wrong, overstock neutral. Pure, no engine imports
     Carry.ts             The two hands, rendered as a separate view-model pass
-    Interaction.ts       The core verb: take from cage, aim at slot, hold to place
+    Interaction.ts       The core verb: take from cage, aim, hold to place
   ui/
-    PromptHud.ts         Interaction prompt, hold progress, carried chips
+    PromptHud.ts         Interaction prompt, hold progress, carried chips, score
   world/
     World.ts             Scene, lighting, room shell, gondolas, planogram wiring
     ShelfUnit.ts         Double-sided supermarket gondola + slot anchors
-    ShelfStock.ts        Placed products: one InstancedMesh per SKU
+    ShelfStock.ts        Placed products: one InstancedMesh per shape, tinted
     StockPreview.ts      Instanced ghost packs and shelf-edge colour bands
+    ShelfLabels.ts       Product names on the shelf edges, one atlas, one mesh
+    Overstock.ts         Static cage by the door for surplus stock
     CageContents.ts      Cage inventory counts + the sample of packs it draws
     RollCage.ts          Towed stock cage
     packMesh.ts          Shared pack meshes and per-SKU materials
@@ -209,6 +225,17 @@ These were chosen up front and the code assumes them:
 - **View models render in a second pass** over a cleared depth buffer. As camera
   children they were swallowed by the shelving whenever the player stood close
   enough to fill it.
+- **One product per slot.** No product appears in two places, so "where does this
+  go?" has exactly one answer. That is why the catalogue has 192 products: the
+  shop has 192 slots, and the rule is only meaningful if it can be filled.
+- **Wrong placements are allowed and cost a point.** Refusing them would be a
+  cheaper lesson and a less interesting one. The mistake also occupies a facing,
+  so it costs you capacity as well as score.
+- **Colour cannot identify 192 products, so the shelf edges carry text.** The
+  name on the price strip is what makes a slot findable; shape and colour are
+  hints. Bands are coloured per *category* for exactly this reason — 192
+  product colours would be noise.
+- **Overstock scores nothing.** It is where surplus goes, not a mistake.
 - **One timed shift** is the intended round shape (not cage-by-cage waves).
 - **Fixed 60 Hz simulation** decoupled from render rate.
 
@@ -219,7 +246,10 @@ These were chosen up front and the code assumes them:
 - Cage handling: `RollCage.ts` — `TOW_DISTANCE`, `POSITION_LAMBDA`,
   `ROTATION_LAMBDA`.
 - Cage load: `Game.ts` — `CAGE_TOTAL_ITEMS` (how many packs ride in it) and
-  `CAGE_SKU_COUNT` (how many distinct products they are split across).
+  `CAGE_PRODUCTS` (how many distinct products they are split across).
+- Scoring: `Scoring.ts` — `POINTS_CORRECT` and `POINTS_WRONG`.
+- Shelf labels: `ShelfLabels.ts` — `CELL_W`/`CELL_H` and `LABEL_W`/`LABEL_H`
+  trade atlas memory against how far away the text stays readable.
 - Shop shape: `World.ts` — `GONDOLA_X`, `GONDOLA_LENGTH`, `BAYS_PER_UNIT`, and
   `SHOP` in `core/constants.ts`.
 - Which products go where: `World.ts` — `SHOP_SEED`. Change it for a different
@@ -248,22 +278,28 @@ separately instead of being part of the JS bundle.
 
 **`PCFSoftShadowMap` was removed in three r187.** Use `PCFShadowMap`.
 
+**Shelf labels must sit proud of the shelf-edge band.** Flush quads z-fight and
+vanish. The bug that shipped this looked like `outward.set(east ? 1 : 0, ...)`
+instead of `-1` for the west face, so one side of every gondola had no readable
+labels and the other side looked perfect. Check both faces of an aisle.
+
 ## Known gaps
 
-- **No game around the loop**: no timer, no score, no end of shift, no restart.
-  The cage holds 200 packs and never runs out in practice — 200 is far more than
-  a shift's worth of 2364 facings — and `Interaction.placed` is counted but
-  unused.
+- **No timer and no end of shift.** Scoring exists; the clock and the results
+  screen do not. The cage holds 200 packs and never refills, so a long session
+  ends in a dead stop rather than a finish.
 - The cage is towed, not pushed. Because it follows you, walking back to it is
   free — which weakens the two-item carry limit that the design leans on.
   Making the cage a body you push and leave behind is M5, and it is what will
   finally make cage *position* matter.
-- **Product identity is shape + colour only.** No text on the shelf-edge bands.
-  With 20 SKUs that is legible; past ~30 it will not be.
-- **The shop is much larger than a shift.** 2364 facings across 192 slots; a
-  3-minute shift cannot fill that. The round needs a smaller shop, a longer
-  timer, or only a subset of bays flagged as needing filling. That is an M4
-  decision.
+- **A misplaced pack cannot be taken back off the shelf.** It sits there for the
+  rest of the shift, holding a facing hostage. There is no "pick up" verb yet.
+- **The shop is still larger than a shift.** 2226 facings across 192 slots; a
+  200-pack cage covers under a tenth of it. Whether a shift should aim to finish
+  the shop or just to score well is the open M4 question.
+- **The label atlas is one 4608×720 texture (~13 MB of video memory).** Fine on
+  a desktop; it is the first thing to shrink if this ever needs to run on a
+  phone.
 - Dropping or returning a held item is impossible; you can only place it.
 - Movement is keyboard and mouse only. `Input.ts` has no touch path yet.
 
@@ -275,7 +311,7 @@ separately instead of being part of the JS bundle.
 | ✅ | **M1** Walkable shop, character controller, towed cage | Done |
 | ✅ | **M2** SKU catalogue, seeded planogram, ghost facings, edge bands | Planogram readable from across the aisle |
 | ✅ | **M3** Take, carry two, hold-to-place with snapping and validation | The core loop works |
-| ⬜ | **M4** Scoring, timer, HUD, results screen; size the round to the shop | First genuinely playable build — the go/no-go gate |
+| 🟡 | **M4** Scoring, overstock, one product per slot | **Scoring and overstock done; timer and results screen left** |
 | ⬜ | **M5** Cage becomes a physical body you push and leave behind | Cage position finally matters |
 | ⬜ | **M6** Juice and content: SFX, more aisles, difficulty ramp | Kenney Mini Shop (CC0) models if an authored look is wanted |
 | ⬜ | **M7** Meta: local leaderboard, shareable score, touch controls | — |

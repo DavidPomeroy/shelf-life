@@ -10,7 +10,7 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
-import { getSku, type PackShape } from '../data/skus';
+import { getSku, type CategoryId, type PackShape } from '../data/skus';
 import type { PlanogramSlot } from '../game/Planogram';
 import { facingOffset } from './facings';
 import type { SlotAnchor } from './ShelfUnit';
@@ -22,8 +22,23 @@ export interface SlotPlacement {
 }
 
 const GHOST_OPACITY = 0.2;
-const BAND_HEIGHT = 0.055;
-const BAND_DEPTH = 0.012;
+const BAND_HEIGHT = 0.082;
+const BAND_DEPTH = 0.014;
+
+/**
+ * Aisle colour, not product colour.
+ *
+ * With 192 products a per-product band is visual noise, and the text label above
+ * it is what actually identifies the slot. The band's job is to say "this whole
+ * face is tinned goods" from the far end of the shop.
+ */
+const CATEGORY_BAND: Record<CategoryId, number> = {
+  tinned: 0x2f6fb0,
+  cereal: 0xc9972f,
+  pasta: 0x9a6b3f,
+  snacks: 0xb0472f,
+  drinks: 0x2f8c6b,
+};
 
 interface FacingRef {
   readonly mesh: InstancedMesh;
@@ -34,14 +49,11 @@ interface FacingRef {
  * Shows where stock belongs.
  *
  * Two instanced layers, both faint enough to read as "missing" rather than
- * "present":
+ * "present": a ghost of the product in every unoccupied facing, and a coloured
+ * band on each shelf-edge lip.
  *
- * - a ghost of the product in every unoccupied facing, so shape, size and
- *   brand colour identify it from across the aisle;
- * - a coloured band on each shelf-edge lip, the equivalent of a price strip.
- *
- * One mesh per slot would cost ~2400 draw calls. Instancing by SKU brings the
- * whole shop down to roughly one call per product.
+ * Ghosts are one mesh per pack *shape* with per-instance colour. One mesh per
+ * product would be 192 draw calls before a single pack is on the shelf.
  */
 export class StockPreview {
   readonly group = new Group();
@@ -78,12 +90,12 @@ export class StockPreview {
   }
 
   private buildGhosts(placements: readonly SlotPlacement[]): void {
-    // Group by SKU so each product needs one InstancedMesh, not one per slot.
-    const bySku = new Map<string, SlotPlacement[]>();
+    const byShape = new Map<PackShape, SlotPlacement[]>();
     for (const placement of placements) {
-      const bucket = bySku.get(placement.slot.skuId) ?? [];
+      const shape = getSku(placement.slot.skuId).shape;
+      const bucket = byShape.get(shape) ?? [];
       bucket.push(placement);
-      bySku.set(placement.slot.skuId, bucket);
+      byShape.set(shape, bucket);
     }
 
     const matrix = new Matrix4();
@@ -92,19 +104,16 @@ export class StockPreview {
     const scale = new Vector3();
     const runDirection = new Vector3();
     const up = new Vector3(0, 1, 0);
+    const colour = new Color();
 
-    for (const [skuId, placementsForSku] of bySku) {
-      const sku = getSku(skuId);
-
-      // One instance per facing the shop can hold for this product, whether or
-      // not it is on the shelf yet. Filled facings are scaled to zero.
+    for (const [shape, shapePlacements] of byShape) {
       let instanceCount = 0;
-      for (const placement of placementsForSku) instanceCount += placement.slot.capacity;
+      for (const placement of shapePlacements) instanceCount += placement.slot.capacity;
       if (instanceCount === 0) continue;
 
-      const geometry = packGeometry(sku.shape);
+      const geometry = packGeometry(shape);
       const material = new MeshStandardMaterial({
-        color: sku.colour,
+        color: 0xffffff,
         transparent: true,
         opacity: GHOST_OPACITY,
         depthWrite: false,
@@ -115,25 +124,29 @@ export class StockPreview {
       this.materials.push(material);
 
       const mesh = new InstancedMesh(geometry, material, instanceCount);
-      mesh.name = `ghost-${sku.id}`;
+      mesh.name = `ghost-${shape}`;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
       mesh.frustumCulled = false;
 
-      scale.set(sku.dims[0], sku.dims[1], sku.dims[2]);
       let index = 0;
 
-      for (const placement of placementsForSku) {
+      for (const placement of shapePlacements) {
         const { anchor, slot } = placement;
+        const sku = getSku(slot.skuId);
+
         quaternion.setFromAxisAngle(up, anchor.yaw);
         // The pack's local +X points along the shelf run once rotated.
         runDirection.set(1, 0, 0).applyQuaternion(quaternion);
+        scale.set(sku.dims[0], sku.dims[1], sku.dims[2]);
 
         for (let facing = 0; facing < slot.capacity; facing += 1) {
           this.facings.set(`${slot.id}:${facing}`, { mesh, index });
+          // Colours are per instance, so every instance needs one even when its
+          // matrix is collapsed to nothing.
+          mesh.setColorAt(index, colour.setHex(sku.colour));
 
           if (slot.taken[facing] === true) {
-            // Already stocked: keep the instance but make it invisible.
             mesh.setMatrixAt(index, this.hiddenMatrix);
           } else {
             const along = facingOffset(anchor, slot.capacity, facing);
@@ -147,6 +160,7 @@ export class StockPreview {
       }
 
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       this.group.add(mesh);
     }
   }
@@ -183,7 +197,7 @@ export class StockPreview {
       scale.set(BAND_DEPTH, BAND_HEIGHT, anchor.bayWidth - 0.06);
       matrix.compose(position, quaternion.identity(), scale);
       mesh.setMatrixAt(index, matrix);
-      mesh.setColorAt(index, colour.setHex(getSku(slot.skuId).colour));
+      mesh.setColorAt(index, colour.setHex(CATEGORY_BAND[slot.categoryId]));
     });
 
     mesh.instanceMatrix.needsUpdate = true;

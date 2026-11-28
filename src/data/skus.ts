@@ -5,8 +5,14 @@
  * `y` is height, `z` is depth front-to-back. A pack is rotated about Y when it
  * is placed, so `z` ends up pointing into the shelf.
  *
- * Every category needs at least as many SKUs as a bay has shelf levels, so a
- * bay can be stocked without repeating a product vertically.
+ * There are 192 products because the shop has 192 slot positions and every slot
+ * holds a different product. They are generated from a table of product lines
+ * and sizes rather than written out by hand: 192 hand-written rows would invite
+ * duplicates, and the planogram's one-product-per-slot rule turns a duplicate
+ * into a bug that only shows up at runtime.
+ *
+ * Identity is shape, size, colour *and* the label on the shelf edge. Colour
+ * alone cannot separate 192 products -- see `ShelfLabels`.
  */
 
 export type SkuId = string;
@@ -44,37 +50,149 @@ const SMALL_BOX: readonly [number, number, number] = [0.145, 0.075, 0.07];
 const BAG: readonly [number, number, number] = [0.2, 0.26, 0.09];
 const BOTTLE: readonly [number, number, number] = [0.09, 0.29, 0.09];
 
-export const SKUS: readonly Sku[] = [
-  // --- Tinned ------------------------------------------------------------
-  { id: 'beans-owl', brand: 'Owl', name: 'Baked Beans 400g', category: 'tinned', shape: 'can', colour: 0x1f5fbf, dims: CAN },
-  { id: 'peas-owl', brand: 'Owl', name: 'Garden Peas 300g', category: 'tinned', shape: 'can', colour: 0x2e8b57, dims: CAN },
-  { id: 'corn-golden', brand: 'Golden', name: 'Sweetcorn 340g', category: 'tinned', shape: 'can', colour: 0xf2b705, dims: CAN },
-  { id: 'tuna-marina', brand: 'Marina', name: 'Tuna Chunks 145g', category: 'tinned', shape: 'can', colour: 0x3aa6b9, dims: CAN },
+/** One brand's product, sold in each of its category's sizes. */
+interface LineSpec {
+  readonly key: string;
+  readonly brand: string;
+  readonly name: string;
+  readonly shape: PackShape;
+  readonly colour: number;
+  readonly dims: readonly [number, number, number];
+}
 
-  // --- Cereal ------------------------------------------------------------
-  { id: 'flakes-harvest', brand: 'Harvest', name: 'Corn Flakes 500g', category: 'cereal', shape: 'box', colour: 0xe8d44d, dims: CEREAL_BOX },
-  { id: 'wheat-crunch', brand: 'Harvest', name: 'Wheat Crunch 450g', category: 'cereal', shape: 'box', colour: 0xb5651d, dims: CEREAL_BOX },
-  { id: 'oats-morn', brand: 'Morn', name: 'Porridge Oats 1kg', category: 'cereal', shape: 'box', colour: 0xd9c9a3, dims: CEREAL_BOX },
-  { id: 'bran-stix', brand: 'Stix', name: 'Bran Sticks 375g', category: 'cereal', shape: 'box', colour: 0x8c5a2b, dims: CEREAL_BOX },
+interface CategorySpec {
+  readonly id: CategoryId;
+  /** Size, or flavour, appended to the line's name to make a product. */
+  readonly variants: readonly string[];
+  readonly lines: readonly LineSpec[];
+}
 
-  // --- Pasta & Rice ------------------------------------------------------
-  { id: 'penne-pasta', brand: 'Casa', name: 'Penne 500g', category: 'pasta', shape: 'bag', colour: 0x2f4f8f, dims: BAG },
-  { id: 'fusilli-pasta', brand: 'Casa', name: 'Fusilli 500g', category: 'pasta', shape: 'bag', colour: 0x3f6fbf, dims: BAG },
-  { id: 'basmati-pure', brand: 'Pure', name: 'Basmati Rice 1kg', category: 'pasta', shape: 'bag', colour: 0xc8a06a, dims: BAG },
-  { id: 'noodles-quick', brand: 'Quick', name: 'Egg Noodles 300g', category: 'pasta', shape: 'bag', colour: 0xe0a83f, dims: BAG },
-
-  // --- Snacks ------------------------------------------------------------
-  { id: 'crisps-salt', brand: 'Crunch', name: 'Sea Salt Crisps 150g', category: 'snacks', shape: 'bag', colour: 0xd33b3b, dims: BAG },
-  { id: 'crisps-cheese', brand: 'Crunch', name: 'Cheese Crisps 150g', category: 'snacks', shape: 'bag', colour: 0xf08a24, dims: BAG },
-  { id: 'nuts-dry', brand: 'Grove', name: 'Roasted Nuts 200g', category: 'snacks', shape: 'bag', colour: 0x7a5230, dims: BAG },
-  { id: 'crackers-thin', brand: 'Thin', name: 'Crackers 200g', category: 'snacks', shape: 'box', colour: 0xc9b458, dims: SMALL_BOX },
-
-  // --- Drinks ------------------------------------------------------------
-  { id: 'cola-fizz', brand: 'Fizz', name: 'Cola 2L', category: 'drinks', shape: 'bottle', colour: 0xa11b1b, dims: BOTTLE },
-  { id: 'lemonade-fizz', brand: 'Fizz', name: 'Lemonade 2L', category: 'drinks', shape: 'bottle', colour: 0x3fa64b, dims: BOTTLE },
-  { id: 'water-spring', brand: 'Spring', name: 'Still Water 1.5L', category: 'drinks', shape: 'bottle', colour: 0x4aa3d8, dims: BOTTLE },
-  { id: 'orange-juice', brand: 'Grove', name: 'Orange Juice 1L', category: 'drinks', shape: 'bottle', colour: 0xe8871e, dims: BOTTLE },
+const TINNED: readonly LineSpec[] = [
+  { key: 'beans', brand: 'Owl', name: 'Baked Beans', shape: 'can', colour: 0x1f5fbf, dims: CAN },
+  { key: 'peas', brand: 'Owl', name: 'Garden Peas', shape: 'can', colour: 0x2e8b57, dims: CAN },
+  { key: 'sweetcorn', brand: 'Golden', name: 'Sweetcorn', shape: 'can', colour: 0xf2b705, dims: CAN },
+  { key: 'tuna', brand: 'Marina', name: 'Tuna Chunks', shape: 'can', colour: 0x3aa6b9, dims: CAN },
+  { key: 'tomatoes', brand: 'Napoli', name: 'Chopped Tomatoes', shape: 'can', colour: 0xc0392b, dims: CAN },
+  { key: 'mushrooms', brand: 'Napoli', name: 'Button Mushrooms', shape: 'can', colour: 0x8e6b3a, dims: CAN },
+  { key: 'chickpeas', brand: 'Owl', name: 'Chickpeas', shape: 'can', colour: 0x7d5ba6, dims: CAN },
+  { key: 'lentils', brand: 'Owl', name: 'Green Lentils', shape: 'can', colour: 0x4a7c3f, dims: CAN },
+  { key: 'carrots', brand: 'Golden', name: 'Sliced Carrots', shape: 'can', colour: 0xe07a2f, dims: CAN },
+  { key: 'soup', brand: 'Napoli', name: 'Tomato Soup', shape: 'can', colour: 0xb03a48, dims: CAN },
+  { key: 'pineapple', brand: 'Marina', name: 'Pineapple Pieces', shape: 'can', colour: 0xd8a33a, dims: CAN },
+  { key: 'peaches', brand: 'Marina', name: 'Peach Halves', shape: 'can', colour: 0x5a8f8a, dims: CAN },
 ];
+
+const CEREAL: readonly LineSpec[] = [
+  { key: 'cornflakes', brand: 'Harvest', name: 'Corn Flakes', shape: 'box', colour: 0xe8d44d, dims: CEREAL_BOX },
+  { key: 'wheatbiscuits', brand: 'Harvest', name: 'Wheat Biscuits', shape: 'box', colour: 0xb5651d, dims: CEREAL_BOX },
+  { key: 'branflakes', brand: 'Stix', name: 'Bran Flakes', shape: 'box', colour: 0x8c5a2b, dims: CEREAL_BOX },
+  { key: 'porridge', brand: 'Morn', name: 'Porridge Oats', shape: 'box', colour: 0xd9c9a3, dims: CEREAL_BOX },
+  { key: 'muesli', brand: 'Morn', name: 'Fruit Muesli', shape: 'box', colour: 0xdfa32b, dims: CEREAL_BOX },
+  { key: 'ricecrispies', brand: 'Snap', name: 'Rice Crispies', shape: 'box', colour: 0xc2703f, dims: CEREAL_BOX },
+  { key: 'granola', brand: 'Snap', name: 'Oat Granola', shape: 'box', colour: 0xa8894f, dims: CEREAL_BOX },
+  { key: 'honeyloops', brand: 'Snap', name: 'Honey Loops', shape: 'box', colour: 0xe4b678, dims: CEREAL_BOX },
+  { key: 'chocopuffs', brand: 'Snap', name: 'Choco Puffs', shape: 'box', colour: 0x9c6b3a, dims: CEREAL_BOX },
+  { key: 'fruitflakes', brand: 'Harvest', name: 'Fruit Flakes', shape: 'box', colour: 0xf0cf5a, dims: CEREAL_BOX },
+  { key: 'clusters', brand: 'Morn', name: 'Oat Clusters', shape: 'box', colour: 0xb98f5a, dims: CEREAL_BOX },
+  { key: 'bransticks', brand: 'Stix', name: 'Bran Sticks', shape: 'box', colour: 0x7a5230, dims: CEREAL_BOX },
+];
+
+const PASTA: readonly LineSpec[] = [
+  { key: 'penne', brand: 'Casa', name: 'Penne', shape: 'bag', colour: 0x2f4f8f, dims: BAG },
+  { key: 'fusilli', brand: 'Casa', name: 'Fusilli', shape: 'bag', colour: 0x3f6fbf, dims: BAG },
+  { key: 'spaghetti', brand: 'Casa', name: 'Spaghetti', shape: 'bag', colour: 0xc8a06a, dims: BAG },
+  { key: 'macaroni', brand: 'Casa', name: 'Macaroni', shape: 'bag', colour: 0xe0a83f, dims: BAG },
+  { key: 'basmati', brand: 'Pure', name: 'Basmati Rice', shape: 'bag', colour: 0xa8562f, dims: BAG },
+  { key: 'longgrain', brand: 'Pure', name: 'Long Grain Rice', shape: 'bag', colour: 0xd9b98a, dims: BAG },
+  { key: 'eggnoodles', brand: 'Quick', name: 'Egg Noodles', shape: 'bag', colour: 0xb8452f, dims: BAG },
+  { key: 'couscous', brand: 'Quick', name: 'Couscous', shape: 'bag', colour: 0x6f8fb5, dims: BAG },
+  { key: 'tagliatelle', brand: 'Casa', name: 'Tagliatelle', shape: 'bag', colour: 0xcaa24a, dims: BAG },
+  { key: 'orzo', brand: 'Pure', name: 'Orzo', shape: 'bag', colour: 0x8f6a3f, dims: BAG },
+  { key: 'quinoa', brand: 'Pure', name: 'Quinoa', shape: 'bag', colour: 0xd97b3a, dims: BAG },
+  { key: 'wildrice', brand: 'Quick', name: 'Wild Rice', shape: 'bag', colour: 0x5f7a4a, dims: BAG },
+];
+
+const SNACKS: readonly LineSpec[] = [
+  { key: 'seasalt', brand: 'Crunch', name: 'Sea Salt Crisps', shape: 'bag', colour: 0xd33b3b, dims: BAG },
+  { key: 'cheese', brand: 'Crunch', name: 'Cheese Crisps', shape: 'bag', colour: 0xf08a24, dims: BAG },
+  { key: 'nuts', brand: 'Grove', name: 'Roasted Nuts', shape: 'bag', colour: 0x7a5230, dims: BAG },
+  { key: 'crackers', brand: 'Thin', name: 'Crackers', shape: 'box', colour: 0xc9b458, dims: SMALL_BOX },
+  { key: 'popcorn', brand: 'Pop', name: 'Salted Popcorn', shape: 'bag', colour: 0x8e44ad, dims: BAG },
+  { key: 'pretzels', brand: 'Pop', name: 'Pretzels', shape: 'bag', colour: 0x2e86c1, dims: BAG },
+  { key: 'tortilla', brand: 'Dip', name: 'Tortilla Chips', shape: 'bag', colour: 0x27ae60, dims: BAG },
+  { key: 'flapjack', brand: 'Oat', name: 'Oat Flapjack', shape: 'box', colour: 0xe74c3c, dims: SMALL_BOX },
+  { key: 'ricecakes', brand: 'Thin', name: 'Rice Cakes', shape: 'box', colour: 0xf1c40f, dims: SMALL_BOX },
+  { key: 'trailmix', brand: 'Grove', name: 'Trail Mix', shape: 'bag', colour: 0x9b59b6, dims: BAG },
+  { key: 'chocbar', brand: 'Sweet', name: 'Chocolate Bar', shape: 'box', colour: 0x16a085, dims: SMALL_BOX },
+  { key: 'oatbiscuits', brand: 'Oat', name: 'Oat Biscuits', shape: 'box', colour: 0xa0522d, dims: SMALL_BOX },
+];
+
+const DRINKS: readonly LineSpec[] = [
+  { key: 'cola', brand: 'Fizz', name: 'Cola', shape: 'bottle', colour: 0xa11b1b, dims: BOTTLE },
+  { key: 'lemonade', brand: 'Fizz', name: 'Lemonade', shape: 'bottle', colour: 0x3fa64b, dims: BOTTLE },
+  { key: 'orange', brand: 'Grove', name: 'Orange Juice', shape: 'bottle', colour: 0xe8871e, dims: BOTTLE },
+  { key: 'apple', brand: 'Grove', name: 'Apple Juice', shape: 'bottle', colour: 0x4aa3d8, dims: BOTTLE },
+  { key: 'stillwater', brand: 'Spring', name: 'Still Water', shape: 'bottle', colour: 0x8e44ad, dims: BOTTLE },
+  { key: 'sparkling', brand: 'Spring', name: 'Sparkling Water', shape: 'bottle', colour: 0xe8c547, dims: BOTTLE },
+  { key: 'tonic', brand: 'Fizz', name: 'Tonic Water', shape: 'bottle', colour: 0xd94f4f, dims: BOTTLE },
+  { key: 'gingerale', brand: 'Fizz', name: 'Ginger Ale', shape: 'bottle', colour: 0x2e9e8f, dims: BOTTLE },
+  { key: 'cranberry', brand: 'Grove', name: 'Cranberry Juice', shape: 'bottle', colour: 0xf07ac0, dims: BOTTLE },
+  { key: 'mango', brand: 'Juice', name: 'Mango Juice', shape: 'bottle', colour: 0x5b7cfa, dims: BOTTLE },
+  { key: 'icedtea', brand: 'Leaf', name: 'Iced Tea', shape: 'bottle', colour: 0xc2521b, dims: BOTTLE },
+  { key: 'energy', brand: 'Bolt', name: 'Energy Drink', shape: 'bottle', colour: 0x74c365, dims: BOTTLE },
+];
+
+/**
+ * 48 + 48 + 48 + 24 + 24 = 192 products.
+ *
+ * The three big categories cover two gondola faces each and the other two cover
+ * one, which is exactly the 8 faces the shop has.
+ */
+const CATEGORY_SPECS: readonly CategorySpec[] = [
+  { id: 'tinned', variants: ['400g', '300g', '800g', '225g'], lines: TINNED },
+  { id: 'cereal', variants: ['500g', '375g', '750g', '1kg'], lines: CEREAL },
+  { id: 'pasta', variants: ['500g', '1kg', '250g', '3kg'], lines: PASTA },
+  { id: 'snacks', variants: ['150g', '250g'], lines: SNACKS },
+  { id: 'drinks', variants: ['2L', '1L'], lines: DRINKS },
+];
+
+/** Rounds to the millimetre so the capacity maths stays readable. */
+function metres(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+function buildCatalogue(): Sku[] {
+  const skus: Sku[] = [];
+
+  for (const category of CATEGORY_SPECS) {
+    for (const line of category.lines) {
+      category.variants.forEach((variant, index) => {
+        // Bigger sizes are physically bigger, so a shelf of one line is not a
+        // row of identical packs -- and each size gets its own facings count.
+        const widthScale = 1 + index * 0.07;
+        const heightScale = 1 + index * 0.05;
+
+        skus.push({
+          id: `${line.key}-${variant.toLowerCase()}`,
+          brand: line.brand,
+          name: `${line.name} ${variant}`,
+          category: category.id,
+          shape: line.shape,
+          colour: line.colour,
+          dims: [
+            metres(line.dims[0] * widthScale),
+            metres(line.dims[1] * heightScale),
+            line.dims[2],
+          ],
+        });
+      });
+    }
+  }
+
+  return skus;
+}
+
+export const SKUS: readonly Sku[] = buildCatalogue();
 
 const SKU_BY_ID = new Map<SkuId, Sku>(SKUS.map((sku) => [sku.id, sku]));
 
@@ -98,3 +216,5 @@ export function skusInCategory(category: CategoryId): readonly Sku[] {
 export function categoryName(category: CategoryId): string {
   return CATEGORIES.find((c) => c.id === category)?.name ?? category;
 }
+
+

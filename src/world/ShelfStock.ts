@@ -1,4 +1,5 @@
 import {
+  Color,
   DynamicDrawUsage,
   Group,
   InstancedMesh,
@@ -8,49 +9,53 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
-import { getSku } from '../data/skus';
+import { getSku, type PackShape, type SkuId } from '../data/skus';
 import type { PlanogramSlot } from '../game/Planogram';
 import { facingOffset } from './facings';
 import type { SlotAnchor } from './ShelfUnit';
 import { packGeometry, type SlotPlacement } from './StockPreview';
 
+const SHAPES: readonly PackShape[] = ['can', 'box', 'bag', 'bottle'];
+const UP = new Vector3(0, 1, 0);
+
 /**
  * The products actually standing on the shelves.
  *
- * One InstancedMesh per SKU, preallocated to the number of facings the shop can
- * hold for that product, with `count` grown as items are placed. Placing is
- * therefore a single matrix write: no allocation, no re-render of the scene.
+ * One InstancedMesh per pack *shape*, tinted per instance, preallocated to every
+ * facing in the shop. Placing is two writes: a matrix and a colour.
+ *
+ * This used to be one mesh per product, sized to that product's own facings.
+ * That cannot survive misplaced stock: put enough cans on the wrong shelves and
+ * the can pool empties, so the can shelf can no longer be stocked correctly.
+ * Sizing by shape removes the failure rather than papering over it.
  */
 export class ShelfStock {
   readonly group = new Group();
 
-  private readonly meshes = new Map<string, { mesh: InstancedMesh; cursor: number }>();
+  private readonly meshes = new Map<PackShape, { mesh: InstancedMesh; cursor: number }>();
   private readonly anchors = new Map<string, SlotAnchor>();
   private readonly geometries: BufferGeometry[] = [];
   private readonly materials: MeshStandardMaterial[] = [];
+  private readonly colour = new Color();
 
   constructor(placements: readonly SlotPlacement[]) {
-    const capacityBySku = new Map<string, number>();
-
     for (const placement of placements) {
       this.anchors.set(placement.slot.id, placement.anchor);
-      capacityBySku.set(
-        placement.slot.skuId,
-        (capacityBySku.get(placement.slot.skuId) ?? 0) + placement.slot.capacity,
-      );
     }
 
-    for (const [skuId, capacity] of capacityBySku) {
-      const sku = getSku(skuId);
-      const geometry = packGeometry(sku.shape);
+    const facings = placements.reduce((sum, placement) => sum + placement.slot.capacity, 0);
+
+    for (const shape of SHAPES) {
+      const geometry = packGeometry(shape);
+      // White: the colour comes from the instance, not the material.
       const material = new MeshStandardMaterial({
-        color: sku.colour,
+        color: 0xffffff,
         roughness: 0.42,
         metalness: 0.04,
       });
 
-      const mesh = new InstancedMesh(geometry, material, capacity);
-      mesh.name = `stock-${sku.id}`;
+      const mesh = new InstancedMesh(geometry, material, facings);
+      mesh.name = `stock-${shape}`;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       // The bounding sphere of an InstancedMesh is computed from its initial
@@ -59,28 +64,30 @@ export class ShelfStock {
       mesh.frustumCulled = false;
       mesh.count = 0;
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+      // Allocate the per-instance colour buffer up front so it exists on frame 1.
+      mesh.setColorAt(0, this.colour.setRGB(1, 1, 1));
+      mesh.instanceColor?.setUsage(DynamicDrawUsage);
 
       this.geometries.push(geometry);
       this.materials.push(material);
-      this.meshes.set(skuId, { mesh, cursor: 0 });
+      this.meshes.set(shape, { mesh, cursor: 0 });
       this.group.add(mesh);
     }
   }
 
   /**
-   * Adds one facing to a slot. `facingIndex` is the position within the slot,
-   * which is also the slot's fill count *before* incrementing.
+   * Stands one pack in a facing, whether or not it is the product the slot
+   * wants. Whether that was a good idea is `Scoring`'s problem.
    *
-   * Returns false if the slot could not be fulfilled, so callers can keep the
-   * held item in hand rather than silently swallowing it.
+   * Returns false only if the shop ran out of instance space for that shape,
+   * so callers can keep the held item rather than silently swallowing it.
    */
-  placeFacing(slot: PlanogramSlot, facingIndex: number): boolean {
-    const entry = this.meshes.get(slot.skuId);
+  placePack(skuId: SkuId, slot: PlanogramSlot, facingIndex: number): boolean {
+    const sku = getSku(skuId);
+    const entry = this.meshes.get(sku.shape);
     const anchor = this.anchors.get(slot.id);
     if (!entry || !anchor) return false;
     if (entry.cursor >= entry.mesh.instanceMatrix.count) return false;
-
-    const sku = getSku(slot.skuId);
 
     const quaternion = new Quaternion().setFromAxisAngle(UP, anchor.yaw);
     const runDirection = new Vector3(1, 0, 0).applyQuaternion(quaternion);
@@ -90,22 +97,23 @@ export class ShelfStock {
     position.y = anchor.position.y + sku.dims[1] / 2;
 
     const scale = new Vector3(sku.dims[0], sku.dims[1], sku.dims[2]);
-    const matrix = new Matrix4().compose(position, quaternion, scale);
 
-    entry.mesh.setMatrixAt(entry.cursor, matrix);
+    entry.mesh.setMatrixAt(entry.cursor, new Matrix4().compose(position, quaternion, scale));
+    entry.mesh.setColorAt(entry.cursor, this.colour.setHex(sku.colour));
     entry.mesh.instanceMatrix.needsUpdate = true;
+    if (entry.mesh.instanceColor) entry.mesh.instanceColor.needsUpdate = true;
+
     entry.cursor += 1;
     entry.mesh.count = entry.cursor;
 
     return true;
   }
 
-  /** Where the next facing of a slot will appear, for the placement preview. */
-  facingTransform(slot: PlanogramSlot, facingIndex: number): {
-    position: Vector3;
-    quaternion: Quaternion;
-    scale: Vector3;
-  } | null {
+  /** Where a facing sits, for the placement preview. */
+  facingTransform(
+    slot: PlanogramSlot,
+    facingIndex: number,
+  ): { position: Vector3; quaternion: Quaternion; scale: Vector3 } | null {
     const anchor = this.anchors.get(slot.id);
     if (!anchor) return null;
 
@@ -140,5 +148,3 @@ export class ShelfStock {
     this.anchors.clear();
   }
 }
-
-const UP = new Vector3(0, 1, 0);

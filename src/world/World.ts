@@ -26,6 +26,8 @@ import { createShopMaterials, type ShopMaterials } from './materials';
 import { ShelfUnit, type SlotAnchor } from './ShelfUnit';
 import { ShelfStock } from './ShelfStock';
 import { StockPreview, type SlotPlacement } from './StockPreview';
+import { ShelfLabels } from './ShelfLabels';
+import { Overstock } from './Overstock';
 
 /**
  * An invisible box you can aim at to identify a shelf slot.
@@ -68,6 +70,8 @@ export class World {
   readonly planogram: Planogram;
   readonly stockPreview: StockPreview;
   readonly shelfStock: ShelfStock;
+  readonly shelfLabels: ShelfLabels;
+  readonly overstock: Overstock;
   readonly slotPickers: readonly SlotPicker[];
 
   /** Where the player starts, in world space, and the yaw they face. */
@@ -90,17 +94,26 @@ export class World {
     this.buildRoom();
     this.buildGondolas();
 
+    // Parked beside the stockroom door, out of the aisles but on the way in.
+    this.overstock = new Overstock(this.materials, new Vector3(-2.4, 0, -8.8));
+    this.scene.add(this.overstock.group);
+    this.physics.addStaticBox({
+      center: { x: -2.4, y: 0.86, z: -8.8 },
+      half: { x: 0.45, y: 0.86, z: 0.4 },
+    });
+
     const stock = this.buildStock();
     this.planogram = stock.planogram;
     this.stockPreview = stock.preview;
     this.shelfStock = stock.stock;
+    this.shelfLabels = stock.labels;
     this.slotPickers = stock.pickers;
-    this.scene.add(this.stockPreview.group, this.shelfStock.group);
+    this.scene.add(this.stockPreview.group, this.shelfStock.group, this.shelfLabels.group);
   }
 
-  /** Just the meshes, for `Raycaster.intersectObjects`. */
+  /** Everything aimable: shelf slots plus the overstock cage. */
   get pickerMeshes(): Mesh[] {
-    return this.slotPickers.map((picker) => picker.mesh);
+    return [...this.slotPickers.map((picker) => picker.mesh), this.overstock.picker];
   }
 
   /** Facings the shop can hold, and how many are already on the shelf. */
@@ -237,6 +250,7 @@ export class World {
     planogram: Planogram;
     preview: StockPreview;
     stock: ShelfStock;
+    labels: ShelfLabels;
     pickers: SlotPicker[];
   } {
     const layout: ShopLayout = {
@@ -280,6 +294,7 @@ export class World {
       planogram,
       preview: new StockPreview(placements),
       stock: new ShelfStock(placements),
+      labels: new ShelfLabels(placements),
       pickers: buildSlotPickers(placements),
     };
   }

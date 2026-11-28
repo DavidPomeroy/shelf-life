@@ -88,10 +88,15 @@ function unitLetter(index: number): string {
 /**
  * Builds a planogram from a seed.
  *
+ * Every slot holds a *different* product: no product appears in two places. That
+ * is what makes "put it where it belongs" a real question, because a product has
+ * exactly one home.
+ *
  * Structure: each *face* of a gondola (one unit, one side) is a category, so
- * walking an aisle you stay within one part of the shop. Within a face the
- * four shelf levels cycle through that category's products with a per-bay
- * offset, which keeps the aisle coherent without every bay looking identical.
+ * walking an aisle you stay within one part of the shop. A face has room for
+ * `baysPerUnit * levelCount` products, and a category takes as many faces as its
+ * catalogue needs. The catalogue is built to divide evenly (see `skus.ts`), so
+ * the faces are exactly filled.
  */
 export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
   const rng = new Rng(seed);
@@ -99,29 +104,41 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
   const slots: PlanogramSlot[] = [];
   const byId = new Map<string, PlanogramSlot>();
 
-  // Build the list of faces and assign each a category, avoiding a category
-  // repeating on directly adjacent faces where the list allows it.
+  const slotsPerFace = layout.baysPerUnit * layout.levelCount;
   const faceCount = layout.unitCount * layout.sides.length;
-  const faceCategories: CategoryId[] = [];
-  while (faceCategories.length < faceCount) {
-    for (const category of rng.shuffle(CATEGORIES)) {
-      if (faceCategories.length >= faceCount) break;
-      faceCategories.push(category.id);
-    }
+
+  // Which category each face carries.
+  const needed: CategoryId[] = [];
+  for (const category of CATEGORIES) {
+    const products = skusInCategory(category.id).length;
+    const faces = Math.max(1, Math.ceil(products / slotsPerFace));
+    for (let i = 0; i < faces; i += 1) needed.push(category.id);
   }
+
+  if (needed.length !== faceCount) {
+    console.warn(
+      `[planogram] catalogue needs ${needed.length} faces but the shop has ${faceCount}`,
+    );
+  }
+
+  // Shuffled so the shop does not read as the catalogue in order. Seeded, so the
+  // same seed always gives the same shop.
+  const faceCategories = rng.shuffle(needed);
+
+  // Products already given a slot. Guarantees the one-product-per-slot rule even
+  // if the catalogue does not divide evenly into faces.
+  const placed = new Set<SkuId>();
 
   for (let unitIndex = 0; unitIndex < layout.unitCount; unitIndex += 1) {
     for (const side of layout.sides) {
-      const faceIndex =
-        unitIndex * layout.sides.length + layout.sides.indexOf(side);
+      const faceIndex = unitIndex * layout.sides.length + layout.sides.indexOf(side);
       const categoryId = faceCategories[faceIndex] ?? 'tinned';
-      const catalogue = skusInCategory(categoryId);
-      if (catalogue.length === 0) continue;
 
-      // A stable product order for this face, then a random starting point so
-      // two faces of the same category do not mirror each other.
-      const order = rng.shuffle(catalogue);
-      const startOffset = rng.int(order.length);
+      const spare = skusInCategory(categoryId).filter((sku) => !placed.has(sku.id));
+      const products = rng.shuffle(spare);
+      if (products.length === 0) continue;
+
+      let cursor = 0;
 
       for (let bayIndex = 0; bayIndex < layout.baysPerUnit; bayIndex += 1) {
         const unitLabel = unitLetter(unitIndex);
@@ -129,8 +146,10 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
         const baySlots: PlanogramSlot[] = [];
 
         for (let levelIndex = 0; levelIndex < layout.levelCount; levelIndex += 1) {
-          const sku = order[(levelIndex + bayIndex + startOffset) % order.length];
-          if (!sku) continue;
+          const sku = products[cursor];
+          if (!sku) break;
+          cursor += 1;
+          placed.add(sku.id);
 
           const capacity = Math.max(
             1,
@@ -188,20 +207,11 @@ export function slotsNeedingStock(planogram: Planogram): readonly PlanogramSlot[
 }
 
 /**
- * The products the shop needs most, ranked by how many facings they occupy.
+ * The products for the first `count` slots in planogram order.
  *
- * Used to fill the roll cage with stock that is actually useful: there is no
- * point handing the player a cage of product that appears on two shelves at the
- * far end of the shop.
+ * The cage carries the run you meet first rather than a random scatter across
+ * the shop, so a shift has a spatial shape and you learn where things live.
  */
-export function mostNeededSkus(planogram: Planogram, count: number): SkuId[] {
-  const totals = new Map<SkuId, number>();
-  for (const slot of planogram.slots) {
-    totals.set(slot.skuId, (totals.get(slot.skuId) ?? 0) + slot.capacity);
-  }
-
-  return [...totals.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, count)
-    .map(([skuId]) => skuId);
+export function firstProducts(planogram: Planogram, count: number): SkuId[] {
+  return planogram.slots.slice(0, count).map((slot) => slot.skuId);
 }

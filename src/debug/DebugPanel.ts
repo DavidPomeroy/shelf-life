@@ -2,7 +2,7 @@ import GUI from 'lil-gui';
 import type { WebGLRenderer } from 'three';
 
 export type CameraMode = 'first-person' | 'orbit';
-export type TeleportTarget = 'spawn' | 'aisle-left' | 'aisle-right' | 'back-aisle';
+export type TeleportTarget = 'spawn' | 'aisle-left' | 'aisle-right' | 'back-aisle' | 'overstock';
 
 export interface DebugPanelOptions {
   onCameraMode: (mode: CameraMode) => void;
@@ -52,7 +52,7 @@ export class DebugPanel {
       .onChange((value: CameraMode) => options.onCameraMode(value));
 
     const teleportFolder = this.gui.addFolder('Teleport');
-    for (const target of ['spawn', 'aisle-left', 'aisle-right', 'back-aisle'] as TeleportTarget[]) {
+    for (const target of ['spawn', 'aisle-left', 'aisle-right', 'back-aisle', 'overstock'] as TeleportTarget[]) {
       teleportFolder
         .add({ go: () => options.onTeleport(target) }, 'go')
         .name(target);

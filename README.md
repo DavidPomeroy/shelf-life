@@ -118,6 +118,13 @@ every push to `main`. To turn it on: **Settings → Pages → Source = GitHub
 Actions**. Not "Deploy from a branch", which would publish the TypeScript
 source instead of the built bundle.
 
+If the Pages setup screen also offers to add a starter workflow ("Deploy static
+content to Pages"), **decline it**. It uploads `path: '.'` — the whole repo,
+unbuilt — and triggers on the same push, so the two workflows race and whichever
+finishes last wins. That is exactly how this site first went live serving
+`index.html` that pointed at `/src/main.ts`, which browsers cannot execute: the
+page loaded and nothing ran.
+
 `npm run preview` serves the production build at
 `http://localhost:4173/shelf-life/`, mirroring the deployed path. Worth checking
 after any build config change: if `dist/index.html` contains

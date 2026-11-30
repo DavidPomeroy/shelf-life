@@ -19,6 +19,7 @@ import { Carry } from './Carry';
 import { Interaction } from './Interaction';
 import { firstProducts, type Planogram } from './Planogram';
 import type { SkuId } from '../data/skus';
+import { Clock } from '../ui/Clock';
 import { PromptHud } from '../ui/PromptHud';
 import { Scoring } from './Scoring';
 import { CageContents } from '../world/CageContents';
@@ -29,6 +30,9 @@ import { World } from '../world/World';
 /** How many packs ride in the cage, spread across how many distinct products. */
 const CAGE_TOTAL_ITEMS = 200;
 const CAGE_PRODUCTS = 20;
+
+/** Length of one shift, in seconds of real time. */
+const SHIFT_SECONDS = 180;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -75,11 +79,18 @@ export class Game {
   private readonly hud: PromptHud;
   /** Points for the shift. Engine-free, so it is cheap to reason about. */
   private readonly scoring = new Scoring();
+  /** Rotary clock face in the HUD. */
+  private readonly clock = new Clock();
   private readonly loop: Loop;
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
 
   private cameraMode: CameraMode = 'first-person';
+
+  /** Shift state. The clock starts ticking when the game loop begins. */
+  private shiftStarted = false;
+  private shiftElapsed = 0;
+  private shiftEnded = false;
 
   /** Reused so the per-step orbit target does not allocate. */
   private readonly orbitTarget = new Vector3();
@@ -183,6 +194,7 @@ export class Game {
   }
 
   start(): void {
+    this.shiftStarted = true;
     this.loop.start();
   }
 
@@ -205,6 +217,12 @@ export class Game {
     score: { score: number; correct: number; wrong: number; overstocked: number };
     overstock: number;
     shop: { bays: number; slots: number; facings: number; filled: number };
+    shift: {
+      started: boolean;
+      ended: boolean;
+      timeRemaining: number;
+      progress: number;
+    };
   } {
     const p = this.player.position;
     const summary = this.world.fillSummary;
@@ -227,6 +245,12 @@ export class Game {
         slots: this.world.planogram.slots.length,
         facings: summary.facings,
         filled: summary.filled,
+      },
+      shift: {
+        started: this.shiftStarted,
+        ended: this.shiftEnded,
+        timeRemaining: Math.max(0, SHIFT_SECONDS - this.shiftElapsed),
+        progress: this.shiftElapsed / SHIFT_SECONDS,
       },
     };
   }
@@ -260,6 +284,17 @@ export class Game {
 
     this.cageTrailTarget.copy(playerPosition);
     this.cage.updateTow(this.cageTrailTarget, this.player.yaw, dt);
+
+    // Shift clock: ticks down while the shift is running. When it runs out the
+    // shift ends and the results screen is shown.
+    if (this.shiftStarted && !this.shiftEnded) {
+      this.shiftElapsed += dt;
+      if (this.shiftElapsed >= SHIFT_SECONDS) {
+        this.shiftElapsed = SHIFT_SECONDS;
+        this.shiftEnded = true;
+      }
+      this.clock.setProgress(this.shiftElapsed / SHIFT_SECONDS);
+    }
   };
 
   private readonly renderFrame = (_alpha: number, frameDt: number): void => {
@@ -268,8 +303,10 @@ export class Game {
       // Interaction runs here, not in the fixed step, so the ray it casts is
       // guaranteed to match the camera the player is actually looking through.
       this.carry.update(frameDt, this.camera);
-      this.interaction.update(frameDt);
+      if (!this.shiftEnded) this.interaction.update(frameDt);
       this.hud.setScore(this.scoring.summary);
+
+      if (this.shiftEnded) this.showResults();
     } else {
       this.orbit.update();
     }
@@ -391,6 +428,22 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height, false);
   };
+
+  /** Reveal the end-of-shift results overlay with the final score breakdown. */
+  private showResults(): void {
+    const results = document.getElementById('results');
+    const scoreValue = document.getElementById('results-score-value');
+    const scoreDetail = document.getElementById('results-score-detail');
+    if (!results || !scoreValue || !scoreDetail) return;
+
+    const summary = this.scoring.summary;
+    results.classList.remove('hidden');
+    scoreValue.textContent = String(summary.score);
+
+    const parts = [`${summary.correct} right`, `${summary.wrong} wrong`];
+    if (summary.overstocked > 0) parts.push(`${summary.overstocked} overstock`);
+    scoreDetail.textContent = parts.join(' · ');
+  }
 }
 
 /**

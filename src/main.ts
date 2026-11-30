@@ -45,6 +45,12 @@ async function boot(): Promise<void> {
       game.requestPointerLock();
     }
   });
+
+  // End-of-shift results: start a new shift by reloading the page.
+  const restart = document.querySelector<HTMLElement>('#results-restart');
+  restart?.addEventListener('click', () => {
+    location.reload();
+  });
 }
 
 void boot();

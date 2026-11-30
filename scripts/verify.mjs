@@ -176,6 +176,33 @@ check(
   `y=${booted.player.y}`,
 );
 
+// --- Shift timer (M4) -------------------------------------------------------
+const shiftStarted = await until((s) => s.shift.started, 'the shift to start');
+check(
+  'shift starts when the game begins',
+  shiftStarted.shift.started,
+  '',
+);
+check(
+  'shift has about 3 minutes remaining at start',
+  shiftStarted.shift.timeRemaining > 179,
+  `${shiftStarted.shift.timeRemaining.toFixed(0)}s`,
+);
+
+// Wait a moment and confirm the clock is ticking down (not waiting the full 3 minutes).
+await new Promise((r) => setTimeout(r, 1100));
+const shiftLater = await readState();
+check(
+  'shift timer is counting down',
+  shiftLater.shift.timeRemaining < shiftStarted.shift.timeRemaining,
+  `${shiftStarted.shift.timeRemaining.toFixed(0)}s -> ${shiftLater.shift.timeRemaining.toFixed(0)}s`,
+);
+check(
+  'shift progress is advancing',
+  shiftLater.shift.progress > shiftStarted.shift.progress,
+  `${shiftStarted.shift.progress.toFixed(3)} -> ${shiftLater.shift.progress.toFixed(3)}`,
+);
+
 // --- Walking --------------------------------------------------------------
 await keyEvent('keydown', 'KeyW');
 const inAisle = await until((s) => s.player.z < 0.5, 'the player to walk forward');

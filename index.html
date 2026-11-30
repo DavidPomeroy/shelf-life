@@ -32,6 +32,24 @@
         <span id="score-detail">0 right &middot; 0 wrong</span>
       </div>
 
+      <!-- Rotary shift clock: 10 PM -> 6 AM across the shift. -->
+      <div id="clock" aria-label="Shift clock">
+        <svg class="clock-face" viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="44" fill="#ffffff" stroke="rgba(0,0,0,0.15)" stroke-width="2" />
+          <line x1="50" y1="6" x2="50" y2="12" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="50" y1="88" x2="50" y2="94" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="6" y1="50" x2="12" y2="50" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="88" y1="50" x2="94" y2="50" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="15.7" y1="15.7" x2="22.6" y2="22.6" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="77.4" y1="15.7" x2="72.6" y2="22.6" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="15.7" y1="84.3" x2="22.6" y2="77.4" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <line x1="77.4" y1="84.3" x2="72.6" y2="77.4" stroke="rgba(0,0,0,0.25)" stroke-width="1.5" />
+          <circle cx="50" cy="50" r="2.5" fill="#333333" />
+          <line id="clock-hour" x1="50" y1="50" x2="50" y2="22" stroke="#333333" stroke-width="3.5" stroke-linecap="round" />
+          <line id="clock-minute" x1="50" y1="50" x2="50" y2="10" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" />
+        </svg>
+      </div>
+
   <div id="prompt" class="hidden">
     <p id="prompt-text"></p>
     <div id="prompt-bar" class="hidden"><i id="prompt-fill"></i></div>
@@ -52,6 +70,19 @@
           <div><dt>P</dt><dd>Debug camera</dd></div>
         </dl>
         <p id="loading" class="status">Building the shop&hellip;</p>
+      </div>
+
+      <!-- End-of-shift results screen. Shown when the clock runs out. -->
+      <div id="results" class="hidden" role="dialog" aria-modal="true" aria-label="Shift results">
+        <div class="results-panel">
+          <h2>Shift over</h2>
+          <p id="results-time" class="results-time">6:00 AM</p>
+          <div id="results-score">
+            <span id="results-score-value">0</span>
+            <span id="results-score-detail">0 right &middot; 0 wrong &middot; 0 overstock</span>
+          </div>
+          <button id="results-restart">Start new shift</button>
+        </div>
       </div>
     </div>
 

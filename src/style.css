@@ -16,7 +16,7 @@ html,
 body {
   height: 100%;
   overflow: hidden;
-  background: #10131a;
+  background: #ffffff;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--ink);
 }
@@ -185,6 +185,107 @@ body[data-pointer-locked='true'] #crosshair {
 #score-detail {
   font-size: 0.72rem;
   color: #9fb0c4;
+}
+
+/* --- Shift clock ----------------------------------------------------- */
+
+#clock {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.clock-face {
+  width: 120px;
+  height: 120px;
+  display: block;
+  border-radius: 50%;
+}
+
+/* --- End-of-shift results ------------------------------------------- */
+
+#results {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: rgba(8, 10, 14, 0.85);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  z-index: 5;
+  transition: opacity 200ms ease, visibility 200ms ease;
+}
+
+#results.hidden {
+  display: none;
+}
+
+.results-panel {
+  text-align: center;
+  padding: 2.5rem 2rem;
+  border-radius: 1rem;
+  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+}
+
+.results-panel h2 {
+  margin: 0 0 0.5rem 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.results-time {
+  margin: 0 0 1.5rem 0;
+  font-size: 1.1rem;
+  color: var(--ink-dim);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+#results-score {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-bottom: 2rem;
+}
+
+#results-score-value {
+  font-size: 3rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--accent);
+}
+
+#results-score-detail {
+  font-size: 0.9rem;
+  color: #9fb0c4;
+}
+
+#results-restart {
+  margin-top: 0.5rem;
+  padding: 0.75rem 1.75rem;
+  border: 1px solid rgba(255, 210, 63, 0.5);
+  border-radius: 999px;
+  background: rgba(255, 210, 63, 0.12);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+#results-restart:hover {
+  background: rgba(255, 210, 63, 0.25);
 }
 
 /* --- Debug frame readout --------------------------------------------- */

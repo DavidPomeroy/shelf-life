@@ -94,7 +94,6 @@ export class Game {
 
   /** Reused so the per-step orbit target does not allocate. */
   private readonly orbitTarget = new Vector3();
-  private readonly cageTrailTarget = new Vector3();
 
   private constructor(private readonly options: GameOptions) {
     const { canvas } = options;
@@ -135,7 +134,7 @@ export class Game {
     applyRoomEnvironment(this.renderer, this.world.scene);
 
     this.player = new Player(this.physics, this.world.spawn, this.world.spawnYaw);
-    this.cage = new RollCage(this.world.materials);
+    this.cage = new RollCage(this.physics, this.world.materials);
     this.cage.reset(this.world.spawn, this.world.spawnYaw);
     this.world.scene.add(this.cage.group);
 
@@ -282,8 +281,7 @@ export class Game {
       this.orbit.target.lerp(this.orbitTarget, 1 - Math.exp(-8 * dt));
     }
 
-    this.cageTrailTarget.copy(playerPosition);
-    this.cage.updateTow(this.cageTrailTarget, this.player.yaw, dt);
+    this.cage.syncVisual();
 
     // Shift clock: ticks down while the shift is running. When it runs out the
     // shift ends and the results screen is shown.

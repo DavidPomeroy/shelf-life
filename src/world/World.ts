@@ -95,7 +95,7 @@ export class World {
     this.buildGondolas();
 
     // Parked beside the stockroom door, out of the aisles but on the way in.
-    this.overstock = new Overstock(this.materials, new Vector3(-2.4, 0, -8.8));
+    this.overstock = new Overstock(this.physics, this.materials, new Vector3(-2.4, 0, -8.8));
     this.scene.add(this.overstock.group);
     this.physics.addStaticBox({
       center: { x: -2.4, y: 0.86, z: -8.8 },

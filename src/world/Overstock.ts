@@ -3,6 +3,7 @@ import type { SkuId } from '../data/skus';
 import { createPackMesh } from './packMesh';
 import type { ShopMaterials } from './materials';
 import { RollCage } from './RollCage';
+import type { Physics } from '../core/Physics';
 
 /** Display grid inside the cage. Surplus beyond this is counted, not drawn. */
 const COLUMNS = [-0.26, 0, 0.26];
@@ -29,8 +30,8 @@ export class Overstock {
   private readonly display: Mesh[] = [];
   private readonly counts = new Map<SkuId, number>();
 
-  constructor(materials: ShopMaterials, position: Vector3) {
-    const cage = new RollCage(materials);
+  constructor(physics: Physics, materials: ShopMaterials, position: Vector3) {
+    const cage = new RollCage(physics, materials);
     cage.group.name = 'overstock-cage';
     cage.group.position.copy(position);
     cage.group.updateMatrixWorld(true);

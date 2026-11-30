@@ -1,4 +1,5 @@
-import { CylinderGeometry, Group, MathUtils, Mesh, PlaneGeometry, Vector3 } from 'three';
+import { CylinderGeometry, Group, Mesh, PlaneGeometry, Vector3 } from 'three';
+import { RAPIER, type Physics } from '../core/Physics';
 import { addBox } from './build';
 import type { ShopMaterials } from './materials';
 
@@ -9,11 +10,8 @@ const HEIGHT = 1.72;
 const TUBE = 0.045;
 const BASE_Y = 0.14;
 
-/** How far behind the player the cage trails. */
+/** How far behind the player the cage parks after a teleport. */
 const TOW_DISTANCE = 1.15;
-/** Damping lambdas for the tow. Lower = the cage lags further behind. */
-const POSITION_LAMBDA = 7;
-const ROTATION_LAMBDA = 5;
 
 const WHEEL_RADIUS = 0.055;
 const WHEEL_THICKNESS = 0.045;
@@ -21,18 +19,16 @@ const WHEEL_THICKNESS = 0.045;
 /**
  * The roll cage of stock.
  *
- * For now it is towed: it damps towards a point behind the player and turns to
- * match their heading. That is deliberate -- it makes "where the stock is"
- * matter without any physics tuning, and it cannot get stuck because it has no
- * collider yet. Milestone 5 replaces this with a real constrained body.
+ * It is now a dynamic Rapier body with a box collider: the player pushes it
+ * around, it collides with shelves and walls, and wherever you leave it is
+ * where it stays. That finally makes the two-item carry limit bite -- you
+ * have to physically maneuver the cage to restock, not just walk near it.
  */
 export class RollCage {
   readonly group = new Group();
+  readonly body: RAPIER.RigidBody;
 
-  private readonly anchored = new Vector3();
-  private heading = 0;
-
-  constructor(materials: ShopMaterials) {
+  constructor(physics: Physics, materials: ShopMaterials) {
     this.group.name = 'roll-cage';
 
     const halfW = WIDTH / 2;
@@ -102,41 +98,49 @@ export class RollCage {
       [0, BASE_Y + 0.02, 0],
       { castShadow: false },
     );
+
+    // --- Physics body -------------------------------------------------------
+    // A dynamic, heavy cart the player pushes around. It rests on the floor
+    // and collides with shelves and walls, so where you leave it matters.
+    this.body = physics.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(0, HEIGHT / 2, 0),
+    );
+    this.body.setLinearDamping(0.5);
+    this.body.setAngularDamping(0.8);
+
+    physics.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(WIDTH / 2, HEIGHT / 2, DEPTH / 2)
+        .setFriction(0.8)
+        .setDensity(25),
+      this.body,
+    );
   }
 
   /** World position of the cage's centre on the floor. */
   get position(): Vector3 {
-    return this.anchored.clone();
+    const t = this.body.translation();
+    return new Vector3(t.x, 0, t.z);
   }
 
-  /**
-   * Damp the cage towards a trail position behind the player.
-   *
-   * @param target Player capsule centre.
-   * @param yaw Player heading.
-   * @param dt Fixed timestep.
-   */
-  updateTow(target: Vector3, yaw: number, dt: number): void {
-    // Forward is (-sin, -cos); trailing point is behind the player.
-    const desiredX = target.x + Math.sin(yaw) * TOW_DISTANCE;
-    const desiredZ = target.z + Math.cos(yaw) * TOW_DISTANCE;
+  /** Sync the Three.js visual group from the physics body. Call each fixed step. */
+  syncVisual(): void {
+    const t = this.body.translation();
+    const rot = this.body.rotation();
+    this.group.position.set(t.x, t.y - HEIGHT / 2, t.z);
 
-    this.anchored.x = MathUtils.damp(this.anchored.x, desiredX, POSITION_LAMBDA, dt);
-    this.anchored.z = MathUtils.damp(this.anchored.z, desiredZ, POSITION_LAMBDA, dt);
-    this.anchored.y = 0;
-
-    const yawDelta = Math.atan2(Math.sin(yaw - this.heading), Math.cos(yaw - this.heading));
-    this.heading += yawDelta * (1 - Math.exp(-ROTATION_LAMBDA * dt));
-
-    this.group.position.copy(this.anchored);
-    this.group.rotation.y = this.heading;
+    const { x, y, z, w } = rot;
+    const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+    this.group.rotation.y = yaw;
   }
 
-  /** Snap the cage straight to its trail position, e.g. after a teleport. */
+  /** Snap the cage straight to a world position, e.g. after a teleport. */
   reset(target: Vector3, yaw: number): void {
-    this.anchored.set(target.x + Math.sin(yaw) * TOW_DISTANCE, 0, target.z + Math.cos(yaw) * TOW_DISTANCE);
-    this.heading = yaw;
-    this.group.position.copy(this.anchored);
-    this.group.rotation.y = this.heading;
+    const x = target.x + Math.sin(yaw) * TOW_DISTANCE;
+    const z = target.z + Math.cos(yaw) * TOW_DISTANCE;
+    this.body.setTranslation({ x, y: HEIGHT / 2, z }, true);
+    this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.syncVisual();
   }
 }

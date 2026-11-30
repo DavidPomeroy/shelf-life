@@ -296,14 +296,24 @@ export class Interaction {
   private updateGrab(hud: PromptHud): boolean {
     const { camera, input, cage } = this.deps;
 
+    // Keep the picker's transform current for raycasting.
+    cage.picker.updateMatrixWorld();
+
     const cageHit = this.raycaster.intersectObjects([cage.picker], false)[0];
 
-    if (cageHit && input.isMouseDown(0)) {
-      if (!this.isGrabbing) {
-        this.isGrabbing = true;
-        const eye = camera.position;
-        const cagePos = cage.position;
-        this.grabDistance = eye.distanceTo(cagePos);
+    // Start grabbing: crosshair on cage + LMB down.
+    if (!this.isGrabbing && cageHit && input.isMouseDown(0)) {
+      this.isGrabbing = true;
+      const eye = camera.position;
+      const cagePos = cage.position;
+      this.grabDistance = eye.distanceTo(cagePos);
+    }
+
+    if (this.isGrabbing) {
+      // Release on mouse up.
+      if (!input.isMouseDown(0)) {
+        this.stopGrab();
+        return false;
       }
 
       // Target: point at grabDistance in front of the camera, at cage height.
@@ -329,9 +339,6 @@ export class Interaction {
       return true;
     }
 
-    if (this.isGrabbing) {
-      this.stopGrab();
-    }
     return false;
   }
 

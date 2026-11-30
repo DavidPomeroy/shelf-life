@@ -113,7 +113,9 @@ export class RollCage {
     // A dynamic, heavy cart the player pushes around. It rests on the floor
     // and collides with shelves and walls, so where you leave it matters.
     this.body = physics.world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setTranslation(0, HEIGHT / 2, 0),
+      // Start a small margin above the floor so Rapier establishes a stable
+      // contact instead of starting in a zero-gap penetration edge case.
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(0, HEIGHT / 2 + 0.05, 0),
     );
     this.body.setLinearDamping(0.5);
     this.body.setAngularDamping(0.8);
@@ -134,10 +136,10 @@ export class RollCage {
     this.picker.name = 'cage-picker';
   }
 
-  /** World position of the cage's centre on the floor. */
+  /** World position of the cage's centre. */
   get position(): Vector3 {
     const t = this.body.translation();
-    return new Vector3(t.x, 0, t.z);
+    return new Vector3(t.x, t.y, t.z);
   }
 
   /** Sync the Three.js visual group from the physics body. Call each fixed step. */
@@ -159,7 +161,7 @@ export class RollCage {
   reset(target: Vector3, yaw: number): void {
     const x = target.x + Math.sin(yaw) * TOW_DISTANCE;
     const z = target.z + Math.cos(yaw) * TOW_DISTANCE;
-    this.body.setTranslation({ x, y: HEIGHT / 2, z }, true);
+    this.body.setTranslation({ x, y: HEIGHT / 2 + 0.05, z }, true);
     this.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);

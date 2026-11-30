@@ -1,4 +1,12 @@
-import { CylinderGeometry, Group, Mesh, PlaneGeometry, Vector3 } from 'three';
+import {
+  BoxGeometry,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  Vector3,
+} from 'three';
 import { RAPIER, type Physics } from '../core/Physics';
 import { addBox } from './build';
 import type { ShopMaterials } from './materials';
@@ -27,6 +35,8 @@ const WHEEL_THICKNESS = 0.045;
 export class RollCage {
   readonly group = new Group();
   readonly body: RAPIER.RigidBody;
+  /** Raycast target matching the cage's collision bounds. Not added to the scene. */
+  readonly picker: Mesh;
 
   constructor(physics: Physics, materials: ShopMaterials) {
     this.group.name = 'roll-cage';
@@ -114,6 +124,14 @@ export class RollCage {
         .setDensity(25),
       this.body,
     );
+
+    // Raycast target: a box matching the collider, so the player can aim at
+    // the cage to grab it. Not added to the scene; synced each fixed step.
+    this.picker = new Mesh(
+      new BoxGeometry(WIDTH, HEIGHT, DEPTH),
+      new MeshBasicMaterial(),
+    );
+    this.picker.name = 'cage-picker';
   }
 
   /** World position of the cage's centre on the floor. */
@@ -131,6 +149,10 @@ export class RollCage {
     const { x, y, z, w } = rot;
     const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
     this.group.rotation.y = yaw;
+
+    // Keep the raycast picker at the body's centre.
+    this.picker.position.set(t.x, t.y, t.z);
+    this.picker.rotation.y = yaw;
   }
 
   /** Snap the cage straight to a world position, e.g. after a teleport. */

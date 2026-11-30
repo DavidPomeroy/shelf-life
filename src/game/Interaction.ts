@@ -72,6 +72,12 @@ export class Interaction {
   private holdTargetId: string | null = null;
   /** Index into the cage's distinct products. */
   private selectedIndex = 0;
+  /** Cage grab state: true while the player is dragging the cage with LMB. */
+  private isGrabbing = false;
+  /** Distance from camera to cage when the grab started. */
+  private grabDistance = 0;
+  /** World point the cage is being dragged towards. */
+  private readonly grabTarget = new Vector3();
 
   constructor(private readonly deps: InteractionDeps) {
     this.raycaster.far = REACH;
@@ -117,6 +123,11 @@ export class Interaction {
     } else {
       this.selectedIndex = 0;
     }
+
+    // --- Grabbing the cage ----------------------------------------------------
+    // Point at the cage and hold LMB to drag it around. Takes priority over
+    // placement and overstock, so nothing else happens while dragging.
+    if (this.updateGrab(hud)) return;
 
     const target = this.pickTarget();
 
@@ -273,6 +284,61 @@ export class Interaction {
     } else {
       hud.show(`Overstocking ${sku.name}…`, 'info', this.holdProgress);
     }
+  }
+
+  /**
+   * Point at the cage and hold LMB to drag it around.
+   *
+   * Returns true when the cage is being grabbed, in which case placement and
+   * overstock must be skipped. The cage is pulled towards a point at the same
+   * distance in front of the camera it had when the grab started.
+   */
+  private updateGrab(hud: PromptHud): boolean {
+    const { camera, input, cage } = this.deps;
+
+    const cageHit = this.raycaster.intersectObjects([cage.picker], false)[0];
+
+    if (cageHit && input.isMouseDown(0)) {
+      if (!this.isGrabbing) {
+        this.isGrabbing = true;
+        const eye = camera.position;
+        const cagePos = cage.position;
+        this.grabDistance = eye.distanceTo(cagePos);
+      }
+
+      // Target: point at grabDistance in front of the camera, at cage height.
+      const forward = new Vector3();
+      camera.getWorldDirection(forward);
+      const eye = camera.position;
+      this.grabTarget.copy(eye).add(forward.multiplyScalar(this.grabDistance));
+      this.grabTarget.y = cage.position.y;
+
+      // Pull the cage towards the target.
+      const cagePos = cage.position;
+      const dir = this.grabTarget.clone().sub(cagePos);
+      const distance = dir.length();
+      if (distance > 0.05) {
+        dir.normalize();
+        const speed = Math.min(distance * 8, 6);
+        cage.body.setLinvel({ x: dir.x * speed, y: 0, z: dir.z * speed }, true);
+      }
+
+      hud.show('Drag the cage', 'info');
+      this.clearPreview();
+      this.resetHold();
+      return true;
+    }
+
+    if (this.isGrabbing) {
+      this.stopGrab();
+    }
+    return false;
+  }
+
+  private stopGrab(): void {
+    this.isGrabbing = false;
+    this.deps.cage.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.resetHold();
   }
 
   /** What the crosshair is on: a shelf slot, the overstock cage, or nothing. */

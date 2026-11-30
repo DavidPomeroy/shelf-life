@@ -11,6 +11,7 @@ import {
 import type { Input } from '../core/Input';
 import { getSku, type SkuId } from '../data/skus';
 import type { CageContents } from '../world/CageContents';
+import { HEIGHT } from '../world/RollCage';
 import type { RollCage } from '../world/RollCage';
 import type { SlotAnchor } from '../world/ShelfUnit';
 import { packGeometry } from '../world/StockPreview';
@@ -332,6 +333,14 @@ export class Interaction {
         const speed = Math.min(distance * 8, 6);
         cage.body.setLinvel({ x: dir.x * speed, y: 0, z: dir.z * speed }, true);
       }
+
+      // Clamp Y to floor height: gravity is applied by physics.step between our
+      // velocity sets, which would otherwise make the cage sink a fraction each
+      // frame until it's partway through the floor.
+      cage.body.setTranslation(
+        { x: cagePos.x, y: HEIGHT / 2 + 0.05, z: cagePos.z },
+        true,
+      );
 
       hud.show('Drag the cage', 'info');
       this.clearPreview();

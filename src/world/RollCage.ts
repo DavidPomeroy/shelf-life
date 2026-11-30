@@ -12,9 +12,9 @@ import { addBox } from './build';
 import type { ShopMaterials } from './materials';
 
 /** Cage footprint and height, in metres. */
+export const HEIGHT = 1.72;
 const WIDTH = 0.86;
 const DEPTH = 0.76;
-const HEIGHT = 1.72;
 const TUBE = 0.045;
 const BASE_Y = 0.14;
 

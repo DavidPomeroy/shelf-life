@@ -527,10 +527,16 @@ if (matchSlot) {
     }
 
     // --- Overstock (M4) ---------------------------------------------------
-    // Fill both hands, then put one into the cage by the door.
-    await pressKey('KeyE');
-    await until((s) => s.carried.length >= 1, 'stock in hand for the overstock test');
-    const beforeDeposit = await readState();
+    // Fill both hands, then put one into the cage by the door. A pick above may
+    // already have left a pack in hand, so wait for the hand to be *full* —
+    // assuming it started empty is how this raced the take and compared a stale
+    // count.
+    const beforeTake = await readState();
+    if (beforeTake.carried.length < 2) await pressKey('KeyE');
+    const beforeDeposit = await until(
+      (s) => s.carried.length >= 2,
+      'both hands full for the overstock test',
+    );
 
     await evaluate("window.__shelfLife.game.teleport('overstock')");
     await new Promise((r) => setTimeout(r, 700));
@@ -621,13 +627,15 @@ await evaluate(`(() => {
 })()`);
 // Fill one slot's every facing with its own product: the last pack must pay the
 // per-pack point plus exactly one slot bonus. The smallest slot the cage can
-// serve keeps this to a handful of round trips.
+// serve keeps this to a handful of round trips, and it must start *empty* — the
+// M4 block above leaves a misplaced pack on the shelf, and a slot holding a mix
+// of packs makes "which one did the pick take?" a coin flip.
 const slotsNow = JSON.parse(
   await evaluate('JSON.stringify(window.__shelfLife.game.debugSlotPositions())'),
 );
 const cageNow = (await readState()).cage.map((entry) => entry.skuId);
 const fillSlot = slotsNow
-  .filter((slot) => cageNow.includes(slot.skuId))
+  .filter((slot) => cageNow.includes(slot.skuId) && slot.filled === 0)
   .sort((a, b) => a.capacity - b.capacity)[0];
 
 if (fillSlot) {
@@ -693,7 +701,7 @@ check(
   afterPick.score.score === beforePick.score.score - 3 &&
     afterPick.score.correct === beforePick.score.correct - 1 &&
     afterPick.score.slotsCompleted === beforePick.score.slotsCompleted - 1,
-  `score ${beforePick.score.score} -> ${afterPick.score.score}, ${beforePick.score.slotsCompleted} -> ${afterPick.score.slotsCompleted} slots`,
+  `score ${beforePick.score.score} -> ${afterPick.score.score}, correct ${beforePick.score.correct} -> ${afterPick.score.correct}, wrong ${beforePick.score.wrong} -> ${afterPick.score.wrong}, ${beforePick.score.slotsCompleted} -> ${afterPick.score.slotsCompleted} slots`,
 );
 
 // --- Run clear (M6) ---------------------------------------------------------

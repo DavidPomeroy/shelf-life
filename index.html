@@ -8,6 +8,16 @@
     />
     <meta name="description" content="Restock the shelves before your shift ends." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+    <meta name="theme-color" content="#0c0f14" />
+    <!-- iPhone has no element fullscreen, so the home-screen app is the only way
+         to lose the browser chrome there. `mobile-web-app-capable` is the
+         standard name; iOS still reads the `apple-` prefixed one. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Shelf Life" />
     <title>Shelf Life</title>
   </head>
   <body>
@@ -80,6 +90,7 @@
       <button id="touch-take" type="button">Take</button>
       <button id="touch-place" type="button">Place</button>
     </div>
+    <button id="touch-fullscreen" type="button" hidden>Fullscreen</button>
     <div id="touch-rotate"><p>Turn the phone sideways</p></div>
   </div>
 
@@ -111,6 +122,12 @@
           Look speed
           <input id="touch-look-speed" type="range" min="0.6" max="2.6" step="0.1" value="1.4" />
         </label>
+        <!-- iPhone only: shown when there is no fullscreen API and we are not
+             already running from the home screen. -->
+        <p id="install-hint" class="install-hint touch-only" hidden>
+          For full screen, use Share &rarr; Add to Home Screen and open it from
+          there.
+        </p>
         <p id="loading" class="status">Building the shop&hellip;</p>
       </div>
 

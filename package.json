@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/verify.mjs",
-    "verify:touch": "node scripts/verify-touch.mjs"
+    "verify:touch": "node scripts/verify-touch.mjs",
+    "make:icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

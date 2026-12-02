@@ -34,6 +34,7 @@ npm run dev        # http://localhost:5173
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run verify` | Headless Chrome smoke test (see below) |
 | `npm run verify:touch` | The same, on an emulated phone with touch events |
+| `npm run make:icons` | Rasterise `favicon.svg` into the home-screen PNG icons |
 
 ## Controls
 
@@ -78,6 +79,28 @@ in your hand). Look speed is a slider on the title card, remembered per device;
 portrait mode asks for a sideways phone. `?lite=1` drops the frame rate costs
 (shadows, pixel ratio, atlas size) if the device struggles.
 
+### Fullscreen
+
+The first tap asks for fullscreen and a landscape lock, so a phone that supports
+either is already using it by the time the shift starts. What supports it is
+narrower than it looks:
+
+| Platform | What happens |
+| --- | --- |
+| Android (Chrome, Firefox, Samsung) | real fullscreen, browser bars gone |
+| iPad (Safari 16.4+, prefixed back to 12) | real fullscreen, plus Apple's own exit overlay |
+| iPhone, every browser | **no element fullscreen exists** — Safari keeps it to the iPad |
+
+An iPhone gets the home-screen app instead: `public/manifest.webmanifest` and the
+`apple-mobile-web-app-*` tags make Add to Home Screen launch with no browser
+chrome, which is as close to fullscreen as iOS allows a web page. The title card
+says so when it detects an iPhone.
+
+If fullscreen is denied, or swiped away mid-shift, a **Fullscreen** chip appears
+under the clock. The request needs a user gesture, so a button is the only way
+back in; the chip hides itself whenever the answer is already yes, or the
+platform can never say yes.
+
 ## Verified behaviour
 
 `npm run verify` launches Chrome headless, drives the game with synthetic key
@@ -109,10 +132,16 @@ PASS  the overstock cage takes surplus stock            (0 -> 1 in overstock)
 PASS  overstocking consumes a held item                 (1 -> 0)
 PASS  overstocking is not scored                        (score stayed at 0)
 PASS  no uncaught exceptions            (none)
-PASS  planogram is generated for the whole shop  (48 bays, 192 slots, 2226 facings)
-PASS  every bay has one slot per shelf level     (192 slots / 48 bays = 4 per bay)
-PASS  every slot holds a different product       (192 products across 192 slots)
+PASS  planogram is generated for the whole shop  (72 bays, 248 slots, 2719 facings)
+FAIL  every bay has one slot per shelf level     (248 slots / 72 bays = 3.44 per bay)
+PASS  every slot holds a different product       (248 products across 248 slots)
+PASS  every slot has a shelf label               (248 labels for 248 slots)
 ```
+
+The red check is the one known gap in the planogram: six gondolas of different
+lengths do not divide evenly into 72 bays, so bays carry 3 or 4 slots. Every bay
+still has *a* slot per shelf level, which is why `every slot has a shelf label`
+is the invariant worth keeping green.
 
 The collision assertion is a real geometric check: the gondola's near face is at
 x = -1.50 and the player capsule has a 0.32 m radius, so stopping at x = -1.16
@@ -174,10 +203,22 @@ blank page.
 `window.__shelfLife` is stripped from production builds, so `npm run verify`
 only ever runs against the dev server. The deployed build is checked by hand.
 
+The home-screen app adds a second prefix trap. Vite rewrites
+`<link rel="manifest">` with `BASE` like any other asset URL, but it does **not**
+look inside `public/manifest.webmanifest` — so every URL *in* the manifest
+(`start_url`, `scope`, each `icons[].src`) has to stay relative (`"./"`,
+`"icons/icon-192.png"`) or the installed app launches against the domain root.
+`npm run verify:touch` fetches the manifest and all three icons, and
+`curl -sI localhost:4173/shelf-life/icons/icon-192.png` checks the real path.
+
 ## Layout
 
 ```
 index.html               Canvas + HUD skeleton
+public/
+  favicon.svg            Tab icon, and the source art for the PNG icons
+  manifest.webmanifest   Home-screen app: fullscreen, landscape, three icons
+  icons/                 Generated PNGs, from `npm run make:icons`
 src/
   main.ts                Boot: create the game, wire the pointer-lock overlay
   style.css              HUD, title overlay, frame readout
@@ -199,6 +240,9 @@ src/
     Interaction.ts       The core verb: take from cage, aim, hold to place
   ui/
     PromptHud.ts         Interaction prompt, hold progress, carried chips, score
+    Clock.ts             Shift clock and its paused state
+    TouchControls.ts     Thumb stick, look area, buttons, product chips
+    immersive.ts         Fullscreen + landscape lock, as far as the platform goes
   world/
     World.ts             Scene, lighting, room shell, gondolas, planogram wiring
     ShelfUnit.ts         Double-sided supermarket gondola + slot anchors
@@ -219,6 +263,8 @@ src/
     DebugPanel.ts        lil-gui controls + frame readout
 scripts/
   verify.mjs             Headless Chrome smoke test
+  verify-touch.mjs       The same on an emulated phone, with touch events
+  make-icons.mjs         favicon.svg -> the home-screen PNG icons
 ```
 
 `Planogram.ts` is deliberately free of three.js and Rapier imports so it stays
@@ -339,6 +385,20 @@ separately instead of being part of the JS bundle.
 vanish. The bug that shipped this looked like `outward.set(east ? 1 : 0, ...)`
 instead of `-1` for the west face, so one side of every gondola had no readable
 labels and the other side looked perfect. Check both faces of an aisle.
+
+**An iPhone cannot go fullscreen, and no feature detection will change that.**
+`document.fullscreenEnabled` is `undefined` there — Safari keeps
+`requestFullscreen` to the iPad, where it has worked since 16.4. That is why the
+in-browser Fullscreen chip hides itself when the API is missing instead of
+offering a button that can never work, and why the home-screen manifest exists.
+Do not "fix" the missing button with a fallback: there is nothing to fall back
+to, short of asking the player to install the app.
+
+**The icon script cannot size its SVG with `100vw`/`100vh`.** At
+`--window-size=180,180` Chrome lays a viewport-sized SVG out at a size that does
+not match the capture surface, and the screenshot comes back as a sliver of
+colour on a blank square — silently, exit code 0. Explicit pixels at every size,
+and look at the PNG afterwards rather than trusting the file size.
 
 ## Known gaps
 

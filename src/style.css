@@ -16,7 +16,10 @@ html,
 body {
   height: 100%;
   overflow: hidden;
-  background: #ffffff;
+  /* Night shift, so not white: this is what shows during the first paint and
+     above/below the canvas while the browser chrome slides away. It is also the
+     PWA splash colour in `manifest.webmanifest`. */
+  background: #0c0f14;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--ink);
 }
@@ -25,6 +28,11 @@ body {
   display: block;
   width: 100vw;
   height: 100vh;
+  /* `dvh` is the *visible* height, which is what the renderer sizes its buffer
+     from. Plain `vh` is the large viewport, so on a phone with the address bar
+     showing the canvas box is taller than the buffer and the whole world is
+     stretched vertically. */
+  height: 100dvh;
   touch-action: none;
 }
 
@@ -452,6 +460,40 @@ body[data-touch='true'] .desktop-only {
 
 #touch.hidden {
   display: none;
+}
+
+/* The fullscreen retry. Only ever visible when the platform can do it and we
+   are not already in it, so it never nags on an iPhone — which has no element
+   fullscreen at all. Sits under the clock, out of the thumb's way. */
+#touch-fullscreen {
+  position: absolute;
+  top: calc(92px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  padding: 0.32rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(10, 13, 18, 0.6);
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#touch-fullscreen[hidden],
+body[data-fullscreen='true'] #touch-fullscreen {
+  display: none;
+}
+
+/* iPhone only: there is no fullscreen API, so point at the home screen. */
+.install-hint {
+  max-width: 34ch;
+  color: var(--ink-dim);
+  font-size: 0.78rem;
+  line-height: 1.45;
 }
 
 /* Look area: the right 58% of the screen, under the thumb that aims. */

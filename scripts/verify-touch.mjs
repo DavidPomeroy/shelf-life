@@ -266,6 +266,107 @@ const hintInput = await evaluate(
 );
 check('the title card stops swallowing input', hintInput === 'none', `pointer-events=${hintInput}`);
 
+// --- Fullscreen -------------------------------------------------------------
+// The tap above is a real user gesture, which is the only place a fullscreen
+// request is allowed to happen. Headless Chrome may grant it or refuse it; what
+// must hold either way is that the HUD matches the answer.
+const fsState = JSON.parse(
+  await evaluate(`JSON.stringify({
+    enabled: document.fullscreenEnabled === true || document.webkitFullscreenEnabled === true,
+    active: Boolean(document.fullscreenElement ?? document.webkitFullscreenElement),
+    chipHidden: document.getElementById('touch-fullscreen').hidden,
+    hintHidden: document.getElementById('install-hint').hidden,
+  })`),
+);
+check(
+  'the first tap takes the whole screen',
+  fsState.active === true,
+  `active=${fsState.active}, enabled=${fsState.enabled}`,
+);
+check(
+  'the fullscreen retry is hidden once we are in it',
+  fsState.chipHidden === true && fsState.hintHidden === true,
+  `chip hidden=${fsState.chipHidden}, iPhone hint hidden=${fsState.hintHidden}`,
+);
+
+if (fsState.active) {
+  await evaluate('document.exitFullscreen()');
+  await wait(400);
+}
+const afterExit = JSON.parse(
+  await evaluate(`JSON.stringify({
+    active: Boolean(document.fullscreenElement ?? document.webkitFullscreenElement),
+    chipHidden: document.getElementById('touch-fullscreen').hidden,
+  })`),
+);
+const clockBefore = (await readState()).shift.timeRemaining;
+await wait(500);
+const clockAfter = (await readState()).shift.timeRemaining;
+check(
+  'leaving fullscreen keeps the shift running',
+  afterExit.active === false && clockAfter < clockBefore,
+  `clock ${clockBefore.toFixed(1)}s -> ${clockAfter.toFixed(1)}s`,
+);
+check(
+  'the fullscreen retry comes back after a system exit',
+  afterExit.chipHidden === false,
+  `hidden=${afterExit.chipHidden}`,
+);
+
+// --- Home-screen install ----------------------------------------------------
+// The manifest is what gives an iPhone the only fullscreen it has, so the
+// hand-off has to survive the build: relative URLs, or the deployed copy points
+// at the wrong origin.
+const homeScreen = JSON.parse(
+  await evaluate(`(async () => {
+    const url = new URL('manifest.webmanifest', location.href).href;
+    const res = await fetch(url);
+    const manifest = await res.json();
+    const icons = [];
+    for (const icon of manifest.icons) {
+      const head = await fetch(new URL(icon.src, url));
+      icons.push(head.ok);
+    }
+    return JSON.stringify({
+      type: res.headers.get('content-type') ?? '',
+      display: manifest.display,
+      icons,
+    });
+  })()`),
+);
+check(
+  'the manifest asks to launch fullscreen',
+  homeScreen.display === 'fullscreen' &&
+    homeScreen.type.includes('manifest') &&
+    homeScreen.icons.every(Boolean),
+  `display=${homeScreen.display}, type=${homeScreen.type}, icons=${homeScreen.icons.join(',')}`,
+);
+
+// --- Viewport ---------------------------------------------------------------
+// The drawing buffer comes from `window.innerHeight`, while the CSS box used to
+// be `100vh` — the *large* viewport, which is taller than the visible one
+// whenever the address bar is showing, and stretched the world on a phone. `dvh`
+// is what makes the two agree, so compare the box with the buffer.
+const fill = JSON.parse(
+  await evaluate(`JSON.stringify((() => {
+    const canvas = document.getElementById('game');
+    const rect = canvas.getBoundingClientRect();
+    return {
+      cssW: Math.round(rect.width),
+      cssH: Math.round(rect.height),
+      bufferW: canvas.width,
+      bufferH: canvas.height,
+    };
+  })())`),
+);
+const { pixelRatio } = (await readState()).quality;
+check(
+  'the canvas box matches the drawing buffer',
+  Math.abs(fill.bufferW / pixelRatio - fill.cssW) <= 1 &&
+    Math.abs(fill.bufferH / pixelRatio - fill.cssH) <= 1,
+  `${fill.cssW}x${fill.cssH} css, ${fill.bufferW / pixelRatio}x${fill.bufferH / pixelRatio} from buffer`,
+);
+
 // --- Stick ------------------------------------------------------------------
 const stick = await centreOf('#touch-stick');
 const stickHit = await evaluate(`(() => {

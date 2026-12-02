@@ -1,5 +1,6 @@
 import type { Input } from '../core/Input';
 import { getSku, type SkuId } from '../data/skus';
+import { immersiveActive, immersiveSupported, isStandalone, onImmersiveChange, requestImmersive } from './immersive';
 
 /* Drag deltas are scaled up: a thumb is less precise than a mouse. The player
    can change the multiplier from the title card; see `lookSpeed`. */
@@ -66,6 +67,8 @@ export class TouchControls {
   private readonly placeButton: HTMLElement | null;
   private readonly jumpButton: HTMLElement | null;
   private readonly pickButton: HTMLElement | null;
+  private readonly fullscreenButton: HTMLElement | null;
+  private readonly installHint: HTMLElement | null;
   private readonly lookSlider: HTMLInputElement | null;
   private readonly strip: HTMLElement | null;
   private readonly disposers: Array<() => void> = [];
@@ -97,6 +100,8 @@ export class TouchControls {
     this.placeButton = root.querySelector<HTMLElement>('#touch-place');
     this.jumpButton = root.querySelector<HTMLElement>('#touch-jump');
     this.pickButton = root.querySelector<HTMLElement>('#touch-pick');
+    this.fullscreenButton = root.querySelector<HTMLElement>('#touch-fullscreen');
+    this.installHint = root.querySelector<HTMLElement>('#install-hint');
     this.lookSlider = root.querySelector<HTMLInputElement>('#touch-look-speed');
     this.strip = root.querySelector<HTMLElement>('#touch-products');
 
@@ -121,6 +126,10 @@ export class TouchControls {
       this.listen(this.pickButton, 'pointercancel', this.onPickUp);
       this.listen(this.pickButton, 'pointerleave', this.onPickUp);
     }
+
+    if (this.fullscreenButton) this.listen(this.fullscreenButton, 'click', this.onFullscreenClick);
+    this.disposers.push(onImmersiveChange(() => this.syncImmersive()));
+    this.syncImmersive();
 
     if (this.lookArea) {
       this.listen(this.lookArea, 'pointerdown', this.onLookDown);
@@ -163,7 +172,10 @@ export class TouchControls {
     this.root?.classList.remove('hidden');
     this.deps.input.setTouchActive(true);
     this.deps.onStart();
-    this.requestImmersive();
+    // This tap is the user gesture Chrome and iOS want before anything
+    // fullscreen-shaped is allowed, so ask now rather than from a timer.
+    void requestImmersive().then(() => this.syncImmersive());
+    this.syncImmersive();
   }
 
   /** Syncs the product strip. Chips rebuild only when the cage contents change. */
@@ -199,25 +211,23 @@ export class TouchControls {
     this.disposers.push(() => target.removeEventListener(type, listener));
   }
 
-  /**
-   * Fullscreen and landscape lock where the platform allows them.
-   *
-   * Both are best-effort: iPhone Safari has no element fullscreen, and the
-   * orientation lock is Chromium-only and needs fullscreen first, so the
-   * landscape CSS is what actually guarantees a usable layout.
-   */
-  private requestImmersive(): void {
-    try {
-      void document.documentElement.requestFullscreen?.().catch(() => {});
-    } catch {
-      /* not supported */
-    }
+  /** A tap on the retry chip. Same gesture requirement as the first tap. */
+  private readonly onFullscreenClick = (): void => {
+    void requestImmersive().then(() => this.syncImmersive());
+  };
 
-    try {
-      void screen.orientation?.lock('landscape').catch(() => {});
-    } catch {
-      /* not supported */
-    }
+  /**
+   * Keep the retry chip and the iPhone hint honest.
+   *
+   * Three states, and a given platform is only ever in one: fullscreen works
+   * (offer the chip until we are in it), it does not exist at all (iPhone, so
+   * point at the home screen instead), or we are already running *from* the home
+   * screen (neither — there is no chrome left to hide).
+   */
+  private syncImmersive(): void {
+    const canAsk = immersiveSupported() && !isStandalone();
+    if (this.fullscreenButton) this.fullscreenButton.hidden = !canAsk || immersiveActive();
+    if (this.installHint) this.installHint.hidden = canAsk || isStandalone();
   }
 
   // --- Look ----------------------------------------------------------------

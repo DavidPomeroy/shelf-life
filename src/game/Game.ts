@@ -13,6 +13,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Input } from '../core/Input';
 import { Loop } from '../core/Loop';
 import { initPhysics, Physics } from '../core/Physics';
+import { chooseQuality, liteRequested } from '../core/quality';
 import { DebugPanel, type CameraMode, type TeleportTarget } from '../debug/DebugPanel';
 import { Player } from '../entities/Player';
 import { Carry } from './Carry';
@@ -108,6 +109,8 @@ export class Game {
    */
   private readonly touch = TouchControls.supported();
   private readonly touchControls: TouchControls | null;
+  /** What this device can afford to render; see `core/quality.ts`. */
+  private readonly quality = chooseQuality(this.touch, liteRequested());
   private readonly loop: Loop;
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
@@ -145,12 +148,12 @@ export class Game {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.maxPixelRatio));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = this.quality.shadowMapSize > 0;
     // `PCFSoftShadowMap` was removed in r187; PCF is the soft-filtered option
     // that remains, and VSM smears at these shadow-bias levels.
     this.renderer.shadowMap.type = PCFShadowMap;
@@ -174,7 +177,10 @@ export class Game {
 
     this.physics = new Physics();
     const anisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), 8);
-    this.world = new World(this.physics, anisotropy);
+    this.world = new World(this.physics, anisotropy, {
+      shadowMapSize: this.quality.shadowMapSize,
+      labelCell: this.quality.labelCell,
+    });
     applyRoomEnvironment(this.renderer, this.world.scene);
 
     // Which shift is this? Persisted so the difficulty ramp is real across
@@ -307,6 +313,12 @@ export class Game {
     /** Which cage product is selected. */
     cageSelected: number;
     view: { yaw: number; pitch: number };
+    quality: {
+      mode: 'desktop' | 'touch' | 'lite';
+      pixelRatio: number;
+      shadows: boolean;
+      labelCellWidth: number;
+    };
     cage: Array<{ skuId: string; count: number }>;
     cageRemaining: number;
     score: { score: number; correct: number; wrong: number; overstocked: number };
@@ -350,6 +362,12 @@ export class Game {
       view: {
         yaw: Number(this.player.yaw.toFixed(4)),
         pitch: Number(this.player.pitch.toFixed(4)),
+      },
+      quality: {
+        mode: this.quality.mode,
+        pixelRatio: this.renderer.getPixelRatio(),
+        shadows: this.renderer.shadowMap.enabled,
+        labelCellWidth: this.quality.labelCell.width,
       },
       cage: this.cageContents.distinctSkus(),
       cageRemaining: this.cageContents.count,
@@ -677,7 +695,7 @@ export class Game {
     const height = window.innerHeight;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.maxPixelRatio));
     this.renderer.setSize(width, height, false);
   };
 

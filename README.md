@@ -290,6 +290,9 @@ These were chosen up front and the code assumes them:
 - Hand feel: `Carry.ts` — `VIEW_SCALE`, `HAND_POSITIONS`, `EQUIP_TIME`.
 - Lighting: `World.ts` `buildLighting()`, and `environmentIntensity` in
   `world/environment.ts`.
+- Renderer cost: `core/quality.ts` — the pixel-ratio ceiling, shadow map size and
+  shelf-label atlas cell for each device. `?lite=1` forces the smallest of all
+  three, which is also how to see the low path on a desktop.
 
 ## Gotchas worth knowing
 

@@ -59,6 +59,14 @@ const SHOP_SIDES: readonly SlotSide[] = [-1, 1];
 /** Change this to get a different shop. Fixed for now; will come from a URL. */
 const SHOP_SEED = 20261128;
 
+/** Renderer settings the composition root hands down; see `core/quality.ts`. */
+export interface WorldOptions {
+  /** Shadow map edge in pixels. 0 turns the key light's shadow off. */
+  readonly shadowMapSize?: number;
+  /** One cell of the shelf-label atlas, in pixels. */
+  readonly labelCell?: { readonly width: number; readonly height: number };
+}
+
 /**
  * Owns the scene graph, the static collision and the planogram. Anything that
  * moves (player, cage) lives elsewhere.
@@ -80,7 +88,8 @@ export class World {
 
   constructor(
     private readonly physics: Physics,
-    anisotropy: number,
+    private readonly anisotropy: number,
+    private readonly options: WorldOptions = {},
   ) {
     this.materials = createShopMaterials(anisotropy, [
       SHOP.width / FLOOR_TILE_SIZE,
@@ -90,7 +99,7 @@ export class World {
     // Only ever visible above the wall line, but a cold night blue beats an
     // empty black void when the camera peeks over the top.
     this.scene.background = new Color(0x11161d);
-    this.buildLighting();
+    this.buildLighting(options.shadowMapSize ?? 2048);
     this.buildRoom();
     this.buildGondolas();
 
@@ -124,7 +133,7 @@ export class World {
     };
   }
 
-  private buildLighting(): void {
+  private buildLighting(shadowMapSize: number): void {
     // The room environment does most of the ambient fill (see environment.ts),
     // so these lights only add direction, shadow and a warm/cool tint.
     const hemisphere = new HemisphereLight(0xeaf0ff, 0x8d949c, 0.6);
@@ -136,8 +145,8 @@ export class World {
     const key = new DirectionalLight(0xfff6ea, 2.3);
     key.position.set(7, 16, 5);
     key.target.position.set(0, 0, 0);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.castShadow = shadowMapSize > 0;
+    if (shadowMapSize > 0) key.shadow.mapSize.set(shadowMapSize, shadowMapSize);
     key.shadow.camera.left = -15;
     key.shadow.camera.right = 15;
     key.shadow.camera.top = 15;
@@ -294,7 +303,7 @@ export class World {
       planogram,
       preview: new StockPreview(placements),
       stock: new ShelfStock(placements),
-      labels: new ShelfLabels(placements),
+      labels: new ShelfLabels(placements, this.anisotropy, this.options.labelCell),
       pickers: buildSlotPickers(placements),
     };
   }

@@ -15,15 +15,19 @@ import type { SlotPlacement } from './StockPreview';
  * Atlas grid, one cell per slot: 16 x 16 = 256 cells.
  *
  * The shop has 248 slots, so 12 x 16 was six short and the last 56 slots simply
- * had no sticker. The grid now covers the current shop with headroom, and
- * `CELL_W` came down from 384 to 288 so the texture stays 4608 x 720 -- a
- * 288 px cell is still about one texel per screen pixel at reading distance.
+ * had no sticker. The grid now covers the current shop with headroom. The cell
+ * size is a quality setting: 288 x 45 is about one texel per screen pixel at
+ * reading distance, and `?lite=1` halves it to 192 x 32 when memory matters.
  */
 const COLS = 16;
 const ROWS = 16;
-const CELL_W = 288;
-const CELL_H = 45;
+const FULL_CELL = { width: 288, height: 45 };
 const CELL_COUNT = COLS * ROWS;
+
+export interface LabelCell {
+  readonly width: number;
+  readonly height: number;
+}
 
 /** Physical sticker size in metres. 8.5:1, matching a cell's aspect. */
 const LABEL_W = 0.6;
@@ -53,7 +57,11 @@ export class ShelfLabels {
   private readonly geometry: BufferGeometry;
   private readonly material: MeshStandardMaterial;
 
-  constructor(placements: readonly SlotPlacement[], anisotropy = 1) {
+  constructor(
+    placements: readonly SlotPlacement[],
+    anisotropy = 1,
+    cell: LabelCell = FULL_CELL,
+  ) {
     if (placements.length > CELL_COUNT) {
       console.warn(
         `[shelf-labels] ${placements.length} slots but only ${CELL_COUNT} atlas cells: ` +
@@ -63,13 +71,13 @@ export class ShelfLabels {
     this.labelledCount = Math.min(placements.length, CELL_COUNT);
 
     const canvas = document.createElement('canvas');
-    canvas.width = COLS * CELL_W;
-    canvas.height = ROWS * CELL_H;
+    canvas.width = COLS * cell.width;
+    canvas.height = ROWS * cell.height;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('[shelf-labels] no 2D canvas context');
 
-    this.drawAtlas(ctx, placements);
+    this.drawAtlas(ctx, placements, cell);
 
     this.texture = new CanvasTexture(canvas);
     this.texture.minFilter = LinearFilter;
@@ -91,7 +99,11 @@ export class ShelfLabels {
     this.group.add(mesh);
   }
 
-  private drawAtlas(ctx: CanvasRenderingContext2D, placements: readonly SlotPlacement[]): void {
+  private drawAtlas(
+    ctx: CanvasRenderingContext2D,
+    placements: readonly SlotPlacement[],
+    cell: LabelCell,
+  ): void {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
@@ -100,8 +112,8 @@ export class ShelfLabels {
 
       const col = index % COLS;
       const row = Math.floor(index / COLS);
-      const x = col * CELL_W;
-      const y = row * CELL_H;
+      const x = col * cell.width;
+      const y = row * cell.height;
 
       const sku = getSku(slot.skuId);
       const font = (size: number) =>
@@ -109,14 +121,17 @@ export class ShelfLabels {
 
       // White sticker with a category-coloured spine, like a price strip.
       ctx.fillStyle = '#f4f1e8';
-      ctx.fillRect(x, y, CELL_W, CELL_H);
+      ctx.fillRect(x, y, cell.width, cell.height);
       ctx.fillStyle = colourCss(sku.colour);
-      ctx.fillRect(x, y, 7, CELL_H);
+      ctx.fillRect(x, y, Math.max(4, Math.round(cell.width * 0.024)), cell.height);
 
+      // Everything scales with the cell, so a lite atlas is a smaller copy of
+      // the same sticker rather than a cropped one.
       const text = `${sku.brand} ${sku.name}`;
-      const available = CELL_W - 22;
+      const margin = Math.round(cell.width * 0.052);
+      const available = cell.width - margin * 1.5;
 
-      let size = 26;
+      let size = Math.round(cell.height * 0.58);
       ctx.font = font(size);
       const width = ctx.measureText(text).width;
       if (width > available) {
@@ -126,7 +141,7 @@ export class ShelfLabels {
 
       ctx.fillStyle = '#1b1b1b';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, x + 15, y + CELL_H / 2 + 1);
+      ctx.fillText(text, x + margin, y + cell.height / 2 + 1);
     });
   }
 

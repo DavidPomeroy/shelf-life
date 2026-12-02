@@ -226,6 +226,13 @@ const aimAt = async (point) => {
 // --- Boot -------------------------------------------------------------------
 const booted = await until((s) => s.touch === true && s.grounded, 'the touch build to settle');
 check('the build starts in touch mode', booted.touch === true, `touch=${booted.touch}`);
+check(
+  'a phone gets the cheaper renderer settings',
+  booted.quality.mode === 'touch' &&
+    booted.quality.labelCellWidth === 288 &&
+    booted.quality.pixelRatio <= 1.5,
+  JSON.stringify(booted.quality),
+);
 
 const overlayHidden = await evaluate(
   "document.getElementById('touch').classList.contains('hidden')",
@@ -352,9 +359,12 @@ if (placeSlot) {
 
   const placeButton = await centreOf('#touch-place');
   const beforePlace = await readState();
-  const releasePlace = await drag(placeButton, placeButton, { steps: 1, holdMs: 700 });
+  const releasePlace = await drag(placeButton, placeButton, { steps: 1, holdMs: 560 });
   await releasePlace();
+
+  const stillDown = await evaluate('window.__shelfLife.game.input.isMouseDown(0)');
   const afterPlace = await readState();
+  check('releasing Place lets go of the button', stillDown === false, `down=${stillDown}`);
 
   check(
     'holding Place stocks the slot',
@@ -398,6 +408,17 @@ const shot = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync('verify-touch.png', Buffer.from(shot.data, 'base64'));
 
 check('no uncaught exceptions', pageErrors.length === 0, pageErrors.join(' | ') || 'none');
+
+// --- Lite mode --------------------------------------------------------------
+// A second load asks for the smallest settings, which must actually reach the
+// renderer, the key light and the label atlas.
+await send('Page.navigate', { url: `${url}&lite=1` });
+const lite = await until((s) => s.quality?.mode === 'lite', 'lite mode to boot');
+check(
+  'lite mode halves the framebuffer, drops shadows and shrinks the atlas',
+  lite.quality.pixelRatio === 1 && lite.quality.shadows === false && lite.quality.labelCellWidth === 192,
+  JSON.stringify(lite.quality),
+);
 
 console.log(results.map((r) => r.line).join('\n'));
 console.log('\nScreenshot written to verify-touch.png');

@@ -28,6 +28,13 @@ export class Input {
   private readonly pressedThisFrame = new Set<string>();
   private readonly mouseButtons = new Set<number>();
 
+  /** True when a touch UI is driving the game instead of a locked pointer. */
+  private touchActive = false;
+  private touchAxisX = 0;
+  private touchAxisZ = 0;
+  /** Stick deflection before clamping, so the rim can mean "sprint". */
+  private touchMagnitude = 0;
+
   constructor(private readonly element: HTMLElement) {
     this.listen(window, 'keydown', this.onKeyDown as EventListener);
     this.listen(window, 'keyup', this.onKeyUp as EventListener);
@@ -56,6 +63,17 @@ export class Input {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) z -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
+
+    // A thumb on a stick adds to the keys, and the sum is clamped so the two
+    // together can never produce more than a full-length wish direction.
+    x += this.touchAxisX;
+    z += this.touchAxisZ;
+    const length = Math.hypot(x, z);
+    if (length > 1) {
+      x /= length;
+      z /= length;
+    }
+
     return { x, z };
   }
 
@@ -64,7 +82,12 @@ export class Input {
   }
 
   isSprinting(): boolean {
-    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    // Pushing the stick to the rim sprints; a phone has no room for a Shift key.
+    return (
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      this.touchMagnitude > 0.9
+    );
   }
 
   /** True only on the frame the key first went down. */
@@ -74,6 +97,67 @@ export class Input {
 
   isMouseDown(button = 0): boolean {
     return this.mouseButtons.has(button);
+  }
+
+  // --- Virtual input -------------------------------------------------------
+  // A touch UI drives the game through the same signals as a keyboard and
+  // mouse, so nothing downstream needs a second code path.
+
+  /**
+   * True while the game has the player's attention: a locked pointer on a
+   * desktop, an active touch session on a phone. The shift clock is gated on it.
+   */
+  get hasControl(): boolean {
+    return this.pointerLocked || this.touchActive;
+  }
+
+  /** Enters or leaves touch control. Leaving drops any held state. */
+  setTouchActive(active: boolean): void {
+    this.touchActive = active;
+    if (active) return;
+
+    this.touchAxisX = 0;
+    this.touchAxisZ = 0;
+    this.touchMagnitude = 0;
+    this.mouseButtons.clear();
+    this.pressedThisFrame.clear();
+  }
+
+  /** Virtual stick, in the same axes as the keyboard: +z forward, +x right. */
+  setTouchAxis(x: number, z: number): void {
+    const magnitude = Math.hypot(x, z);
+    this.touchMagnitude = magnitude;
+
+    // The clamp is applied on read; keep the deflection for the sprint test.
+    this.touchAxisX = magnitude > 1 ? x / magnitude : x;
+    this.touchAxisZ = magnitude > 1 ? z / magnitude : z;
+  }
+
+  /** Adds look deltas to the same accumulator the mouse writes to. */
+  addLook(dx: number, dy: number): void {
+    this.lookX += dx;
+    this.lookY += dy;
+  }
+
+  /**
+   * Presses or releases a key on behalf of something that is not a keyboard, so
+   * a touch button can drive `wasPressed`/`isDown` without its own path.
+   */
+  setVirtualKey(code: string, down: boolean): void {
+    if (!down) {
+      this.keys.delete(code);
+      return;
+    }
+
+    // Same edge rule as a real key: auto-repeat must not re-fire the action.
+    if (!this.keys.has(code)) this.pressedThisFrame.add(code);
+    this.keys.add(code);
+  }
+
+  /** Presses or releases a mouse button, for a hold-to-place touch button. */
+  setVirtualButton(button: number, down: boolean): void {
+    if (down) this.mouseButtons.add(button);
+    else this.mouseButtons.delete(button);
   }
 
   /**
@@ -100,7 +184,8 @@ export class Input {
   }
 
   requestPointerLock(): void {
-    if (this.pointerLocked) return;
+    // A touch UI holds no pointer lock; its session already counts as control.
+    if (this.pointerLocked || this.touchActive) return;
     // The spec returns a promise in Chromium and undefined elsewhere.
     const result = this.element.requestPointerLock() as unknown;
     if (result instanceof Promise) result.catch(() => {});
@@ -161,6 +246,10 @@ export class Input {
     this.keys.clear();
     this.mouseButtons.clear();
     this.pressedThisFrame.clear();
+    // A phone that loses focus mid-drag would otherwise keep walking on return.
+    this.touchAxisX = 0;
+    this.touchAxisZ = 0;
+    this.touchMagnitude = 0;
   };
 
   private readonly onMouseMove = (event: MouseEvent): void => {

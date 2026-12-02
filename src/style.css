@@ -187,6 +187,57 @@ body[data-pointer-locked='true'] #crosshair {
   color: #9fb0c4;
 }
 
+/* --- Run strip -------------------------------------------------------- */
+
+#run {
+  position: absolute;
+  left: 16px;
+  top: 64px;
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.5rem;
+  background: rgba(10, 13, 18, 0.72);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: #9fb0c4;
+  pointer-events: none;
+}
+
+#run.hidden {
+  display: none;
+}
+
+#run-title {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+#run-slots {
+  color: var(--accent);
+}
+
+#run[data-state='full'] #run-slots {
+  color: #7ddc8a;
+}
+
+/* A fresh cage: flash the strip, so the new run is noticed without a modal. */
+#run.fresh {
+  animation: run-fresh 600ms ease-out;
+}
+
+@keyframes run-fresh {
+  from {
+    box-shadow: 0 0 0 0 rgba(255, 210, 63, 0.85);
+  }
+  to {
+    box-shadow: 0 0 0 10px rgba(255, 210, 63, 0);
+  }
+}
+
 /* --- Shift clock ----------------------------------------------------- */
 
 #clock {

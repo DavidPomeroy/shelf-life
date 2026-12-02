@@ -237,7 +237,10 @@ These were chosen up front and the code assumes them:
   hints. Bands are coloured per *category* for exactly this reason — 192
   product colours would be noise.
 - **Overstock scores nothing.** It is where surplus goes, not a mistake.
-- **One timed shift** is the intended round shape (not cage-by-cage waves).
+- **One timed shift, played in runs.** The shift is the round and the clock ends
+  it, but the work arrives one cage at a time: each cage serves a run of shelf,
+  and clearing it hands over the next run. A wave, in other words, but inside a
+  single shift rather than as the round shape itself.
 - **Fixed 60 Hz simulation** decoupled from render rate.
 
 ## Tuning knobs
@@ -246,8 +249,9 @@ These were chosen up front and the code assumes them:
   `GROUND_DAMPING`, `LOOK_SENSITIVITY`.
 - Cage handling: `RollCage.ts` — `TOW_DISTANCE`, `POSITION_LAMBDA`,
   `ROTATION_LAMBDA`.
-- Cage load: `Game.ts` — `CAGE_TOTAL_ITEMS` (how many packs ride in it) and
-  `CAGE_PRODUCTS` (how many distinct products they are split across).
+- Run size: `Game.ts` — `BAYS_PER_RUN_BASE`, `SHIFTS_PER_EXTRA_BAY` and
+  `BAYS_PER_RUN_MAX` (how much shelf one cage serves), `RUN_SPARES` (packs that
+  no facing wants, so they go to overstock) and `RUNS_TARGET`.
 - Scoring: `Scoring.ts` — `POINTS_CORRECT` and `POINTS_WRONG`.
 - Shelf labels: `ShelfLabels.ts` — `CELL_W`/`CELL_H` and `LABEL_W`/`LABEL_H`
   trade atlas memory against how far away the text stays readable.
@@ -286,9 +290,9 @@ labels and the other side looked perfect. Check both faces of an aisle.
 
 ## Known gaps
 
-- **No timer and no end of shift.** Scoring exists; the clock and the results
-  screen do not. The cage holds 200 packs and never refills, so a long session
-  ends in a dead stop rather than a finish.
+- **A run's shelf can be filled, but nothing says "well done" yet.** Slots and
+  bays complete silently, there is no bonus and no end-of-shift grade, so the
+  only feedback that a run went well is the score.
 - The cage is towed, not pushed. Because it follows you, walking back to it is
   free — which weakens the two-item carry limit that the design leans on.
   Making the cage a body you push and leave behind is M5, and it is what will

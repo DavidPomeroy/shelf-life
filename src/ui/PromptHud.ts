@@ -4,6 +4,17 @@ import type { ScoreSummary } from '../game/Scoring';
 export type PromptTone = 'info' | 'good' | 'bad';
 
 /**
+ * The run strip's contents. UI-shaped on purpose: the HUD does not import game
+ * or planogram types, so it stays a dumb renderer.
+ */
+export interface RunView {
+  readonly label: string;
+  readonly packsLeft: number;
+  readonly slotsFull: number;
+  readonly slotsTotal: number;
+}
+
+/**
  * Owns the interaction prompt and the carried-items display.
  *
  * Both are plain DOM rather than in-scene text: crisp at any resolution, free
@@ -15,10 +26,15 @@ export class PromptHud {
   private readonly bar: HTMLElement | null;
   private readonly fill: HTMLElement | null;
   private readonly carried: HTMLElement | null;
+  private readonly run: HTMLElement | null;
+  private readonly runTitle: HTMLElement | null;
+  private readonly runPacks: HTMLElement | null;
+  private readonly runSlots: HTMLElement | null;
   private readonly scoreValue: HTMLElement | null;
   private readonly scoreDetail: HTMLElement | null;
 
   private lastCarriedSignature = '';
+  private lastRunSignature = '';
   private lastScoreSignature = '';
 
   constructor(root: ParentNode = document) {
@@ -27,6 +43,10 @@ export class PromptHud {
     this.bar = root.querySelector<HTMLElement>('#prompt-bar');
     this.fill = root.querySelector<HTMLElement>('#prompt-fill');
     this.carried = root.querySelector<HTMLElement>('#carried');
+    this.run = root.querySelector<HTMLElement>('#run');
+    this.runTitle = root.querySelector<HTMLElement>('#run-title');
+    this.runPacks = root.querySelector<HTMLElement>('#run-packs');
+    this.runSlots = root.querySelector<HTMLElement>('#run-slots');
     this.scoreValue = root.querySelector<HTMLElement>('#score-value');
     this.scoreDetail = root.querySelector<HTMLElement>('#score-detail');
   }
@@ -52,6 +72,41 @@ export class PromptHud {
   hide(): void {
     this.prompt?.classList.add('hidden');
     this.bar?.classList.add('hidden');
+  }
+
+  /**
+   * Renders the current run: which shelf the cage is here to fill, and how far
+   * through it the player is. Called every frame, so it bails out unless the
+   * numbers actually changed.
+   */
+  setRun(run: RunView | null): void {
+    if (!this.run || !this.runTitle || !this.runPacks || !this.runSlots) return;
+
+    if (!run) {
+      this.run.classList.add('hidden');
+      this.lastRunSignature = '';
+      return;
+    }
+
+    const signature = `${run.label}|${run.packsLeft}|${run.slotsFull}|${run.slotsTotal}`;
+    if (signature === this.lastRunSignature) return;
+    this.lastRunSignature = signature;
+
+    this.run.classList.remove('hidden');
+    this.run.dataset.state = run.slotsFull >= run.slotsTotal ? 'full' : 'stocking';
+    this.runTitle.textContent = run.label;
+    this.runPacks.textContent =
+      run.packsLeft === 0 ? 'cage empty' : `${run.packsLeft} pack${run.packsLeft === 1 ? '' : 's'}`;
+    this.runSlots.textContent = `${run.slotsFull}/${run.slotsTotal} slots`;
+  }
+
+  /** One-shot flash on the run strip, e.g. when a fresh cage arrives. */
+  pulseRun(): void {
+    if (!this.run) return;
+    // Restart the animation: toggling the class within one frame does nothing.
+    this.run.classList.remove('fresh');
+    void this.run.offsetWidth;
+    this.run.classList.add('fresh');
   }
 
   /** Renders the held items as colour chips. No-op if nothing changed. */

@@ -34,6 +34,15 @@ export class CageContents {
     private readonly parent: Group,
     load: readonly SkuId[],
   ) {
+    this.load(load);
+  }
+
+  /**
+   * Replaces the inventory, which is how the next run's cage arrives: the counts
+   * change and the visible sample is re-dealt from them.
+   */
+  load(load: readonly SkuId[]): void {
+    this.stock.clear();
     for (const skuId of load) {
       this.stock.set(skuId, (this.stock.get(skuId) ?? 0) + 1);
     }

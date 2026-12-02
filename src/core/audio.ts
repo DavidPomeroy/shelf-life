@@ -175,6 +175,23 @@ export class Audio {
     this.tone(ctx, t, { type: 'sine', from: 128, to: 68, duration: 0.19, peak: 0.12 });
   }
 
+  /** A fresh cage landing where the empty one was. */
+  playCageRestock(): void {
+    const ctx = this.open();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    // A low thunk for the weight, then a short rattle of wire and cardboard.
+    this.tone(ctx, t, { type: 'sine', from: 108, to: 62, duration: 0.22, peak: 0.16 });
+    this.noiseBurst(ctx, t + 0.02, {
+      filter: 'bandpass',
+      frequency: 1500,
+      q: 0.7,
+      duration: 0.28,
+      peak: 0.08,
+    });
+  }
+
   /**
    * Low rumble while the cage is dragged. Called every frame of a drag, so it
    * re-tunes one persistent voice instead of building a new cue each time.

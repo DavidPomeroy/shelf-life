@@ -32,6 +32,13 @@
         <span id="score-detail">0 right &middot; 0 wrong</span>
       </div>
 
+      <!-- The current run: which shelf this cage is here to fill. -->
+      <div id="run" class="hidden" aria-live="polite">
+        <span id="run-title">&mdash;</span>
+        <span id="run-packs">0 packs</span>
+        <span id="run-slots">0/0 slots</span>
+      </div>
+
       <!-- Rotary shift clock: 10 PM -> 6 AM across the shift. -->
       <div id="clock" aria-label="Shift clock">
         <svg class="clock-face" viewBox="0 0 100 100" aria-hidden="true">
@@ -65,7 +72,7 @@
           <div><dt>Shift</dt><dd>Hurry</dd></div>
           <div><dt>Space</dt><dd>Hop</dd></div>
           <div><dt>E</dt><dd>Take stock</dd></div>
-          <div><dt>Hold LMB</dt><dd>Place</dd></div>
+          <div><dt>Hold LMB</dt><dd>Place &middot; overstock</dd></div>
           <div><dt>Mouse</dt><dd>Look</dd></div>
           <div><dt>P</dt><dd>Debug camera</dd></div>
         </dl>

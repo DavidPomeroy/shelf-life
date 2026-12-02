@@ -17,10 +17,10 @@ import { DebugPanel, type CameraMode, type TeleportTarget } from '../debug/Debug
 import { Player } from '../entities/Player';
 import { Carry } from './Carry';
 import { Interaction } from './Interaction';
-import { firstProducts, type Planogram } from './Planogram';
+import { planRuns, type Run } from './Runs';
 import type { SkuId } from '../data/skus';
 import { Clock } from '../ui/Clock';
-import { PromptHud } from '../ui/PromptHud';
+import { PromptHud, type RunView } from '../ui/PromptHud';
 import { Scoring } from './Scoring';
 import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
@@ -28,23 +28,29 @@ import { applyRoomEnvironment } from '../world/environment';
 import { World } from '../world/World';
 import { Audio } from '../core/audio';
 
-/** How many distinct products ride in the cage. */
-const CAGE_PRODUCTS = 20;
-
 /** Shift number persistence key. Survives page reloads so the ramp is real. */
 const SHIFT_KEY = 'shelf-life-shift';
 
 /** Base length of shift 1, in seconds of real time. */
 const SHIFT_SECONDS_BASE = 180;
 
-/** Base cage pack count for shift 1. */
-const CAGE_ITEMS_BASE = 200;
-
 /** Seconds shaved off the shift each subsequent shift. Floor at 90s. */
 const SHIFT_TIME_DECREMENT = 15;
 
-/** Packs removed from the cage each subsequent shift. Floor at 100. */
-const CAGE_ITEMS_DECREMENT = 20;
+/** Bays of shelf one cage serves on shift 1. About a shift's worth of work. */
+const BAYS_PER_RUN_BASE = 3;
+
+/** Every this many shifts a run grows by a bay: same clock, more shelf. */
+const SHIFTS_PER_EXTRA_BAY = 2;
+
+/** Ceiling on run size, so a late shift stays walkable rather than a marathon. */
+const BAYS_PER_RUN_MAX = 6;
+
+/** Spare packs per run. No facing wants them, so they go to overstock. */
+const RUN_SPARES = 3;
+
+/** Runs a shift asks for. Clearing them is the goal; the clock is the stop. */
+const RUNS_TARGET = 2;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -103,8 +109,16 @@ export class Game {
   private readonly shiftNumber: number;
   /** Length of this shift, scaled by shift number. */
   private readonly shiftSeconds: number;
-  /** Cage pack count for this shift, scaled by shift number. */
-  private readonly cageTotalItems: number;
+  /** Bays of shelf per run, scaled by shift number. */
+  private readonly baysPerRun: number;
+  /** Every run in the shop, in the order the cages arrive. */
+  private readonly runs: readonly Run[];
+  /** Runs this shift asks for: the objective, not the stop. */
+  private readonly runsTarget: number;
+  /** Which run the cage currently holds. */
+  private runIndex = 0;
+  /** Runs finished this shift. The shift ends on the clock, not on the cage. */
+  private runsCleared = 0;
 
   private cameraMode: CameraMode = 'first-person';
 
@@ -160,7 +174,11 @@ export class Game {
     this.shiftNumber = stored;
     localStorage.setItem(SHIFT_KEY, String(stored + 1));
     this.shiftSeconds = Math.max(90, SHIFT_SECONDS_BASE - (stored - 1) * SHIFT_TIME_DECREMENT);
-    this.cageTotalItems = Math.max(100, CAGE_ITEMS_BASE - (stored - 1) * CAGE_ITEMS_DECREMENT);
+    this.baysPerRun = Math.min(
+      BAYS_PER_RUN_MAX,
+      BAYS_PER_RUN_BASE + Math.floor((stored - 1) / SHIFTS_PER_EXTRA_BAY),
+    );
+    this.runsTarget = RUNS_TARGET;
 
     this.player = new Player(this.physics, this.world.spawn, this.world.spawnYaw);
     this.cage = new RollCage(this.physics, this.world.materials);
@@ -176,7 +194,13 @@ export class Game {
     viewKey.position.set(0.4, 0.8, 1);
     this.viewScene.add(viewKey);
 
-    this.cageContents = new CageContents(this.cage.group, buildCageLoad(this.world.planogram, this.cageTotalItems));
+    this.runs = planRuns(this.world.planogram, {
+      baysPerRun: this.baysPerRun,
+      surplus: RUN_SPARES,
+    });
+    // The cage arrives already loaded with the first run, so the first thing the
+    // player can see is the work rather than an empty cart.
+    this.cageContents = new CageContents(this.cage.group, this.runs[0]?.load ?? []);
     this.carry = new Carry(this.viewScene, 2);
     this.hud = new PromptHud();
     this.interaction = new Interaction({
@@ -245,6 +269,17 @@ export class Game {
     cageRemaining: number;
     score: { score: number; correct: number; wrong: number; overstocked: number };
     overstock: number;
+    run: {
+      index: number;
+      label: string;
+      demand: number;
+      surplus: number;
+      packsLeft: number;
+      slotsFull: number;
+      slotsTotal: number;
+      runsCleared: number;
+      runsTarget: number;
+    };
     shop: { bays: number; slots: number; facings: number; filled: number };
     shift: {
       started: boolean;
@@ -255,6 +290,8 @@ export class Game {
   } {
     const p = this.player.position;
     const summary = this.world.fillSummary;
+    const run = this.runs[this.runIndex];
+    const view = run ? this.runView(run) : null;
     return {
       cameraMode: this.cameraMode,
       player: {
@@ -269,6 +306,17 @@ export class Game {
       cageRemaining: this.cageContents.count,
       score: this.scoring.summary,
       overstock: this.world.overstock.total,
+      run: {
+        index: this.runIndex,
+        label: view?.label ?? '',
+        demand: run?.demand ?? 0,
+        surplus: run?.surplus ?? 0,
+        packsLeft: this.cageContents.count,
+        slotsFull: view?.slotsFull ?? 0,
+        slotsTotal: view?.slotsTotal ?? 0,
+        runsCleared: this.runsCleared,
+        runsTarget: this.runsTarget,
+      },
       shop: {
         bays: this.world.planogram.bays.length,
         slots: this.world.planogram.slots.length,
@@ -325,7 +373,48 @@ export class Game {
       }
       this.clock.setProgress(this.shiftElapsed / this.shiftSeconds);
     }
+
+    // A run ends when its cage is empty: the shelf it serves is full and the
+    // spares have gone to overstock. The clock, not the cage, ends the shift.
+    if (this.shiftStarted && !this.shiftEnded && this.cageContents.count === 0) {
+      this.finishRun();
+    }
   };
+
+  /**
+   * The cage is empty, so this run is done. Swap the next run's stock into the
+   * same cage: replacing the cart in place is a smaller lie than teleporting a
+   * new one behind a player who may be wedged between shelves.
+   */
+  private finishRun(): void {
+    if (this.runs.length === 0) return;
+
+    this.runsCleared += 1;
+    this.runIndex = (this.runIndex + 1) % this.runs.length;
+
+    const run = this.runs[this.runIndex];
+    if (!run) return;
+
+    this.cageContents.load(run.load);
+    this.audio.playCageRestock();
+    this.hud.setRun(this.runView(run));
+    this.hud.pulseRun();
+  }
+
+  /** The run strip's view of a run: label, packs left, slots filled. */
+  private runView(run: Run): RunView {
+    let slotsFull = 0;
+    for (const slot of run.slots) {
+      if (slot.filled >= slot.capacity) slotsFull += 1;
+    }
+
+    return {
+      label: run.label,
+      packsLeft: this.cageContents.count,
+      slotsFull,
+      slotsTotal: run.slots.length,
+    };
+  }
 
   private readonly renderFrame = (_alpha: number, frameDt: number): void => {
     // Key edges are cleared in `finally`: if a system throws mid-frame, leaving
@@ -345,6 +434,8 @@ export class Game {
       this.carry.update(frameDt, this.camera);
       if (!this.shiftEnded) this.interaction.update(frameDt);
       this.hud.setScore(this.scoring.summary);
+      const run = this.runs[this.runIndex];
+      this.hud.setRun(run ? this.runView(run) : null);
 
       if (this.shiftEnded) this.showResults();
     } else {
@@ -364,6 +455,13 @@ export class Game {
 
     const summary = this.world.fillSummary;
     this.debug.tick(frameDt, this.renderer, { filled: summary.filled, facings: summary.facings });
+  }
+
+  /** Test/dev hook: end the shift now, so results are reachable in a test. */
+  debugEndShift(): void {
+    this.shiftElapsed = this.shiftSeconds;
+    this.shiftEnded = true;
+    this.clock.setProgress(1);
   }
 
   /**
@@ -484,31 +582,3 @@ export class Game {
   }
 }
 
-/**
- * Fills the cage with the products of the first stretch of shelf.
- *
- * Ten of each, deliberately: slot capacities run from 7 to 20 facings, so ten
- * packs of a seven-facing product leaves three over. That surplus is what makes
- * the overstock cage part of the loop rather than decoration.
- */
-function buildCageLoad(planogram: Planogram, cageTotalItems: number): SkuId[] {
-  const products = firstProducts(planogram, CAGE_PRODUCTS);
-  const load: SkuId[] = [];
-  if (products.length === 0) return load;
-
-  const perProduct = Math.floor(cageTotalItems / products.length);
-  for (const skuId of products) {
-    for (let i = 0; i < perProduct; i += 1) load.push(skuId);
-  }
-
-  // Top up to exactly the target, in case it does not divide evenly.
-  let index = 0;
-  while (load.length < cageTotalItems) {
-    const skuId = products[index % products.length];
-    if (!skuId) break;
-    load.push(skuId);
-    index += 1;
-  }
-
-  return load;
-}

@@ -358,7 +358,7 @@ export class Interaction {
         true,
       );
 
-      hud.show('Drag the cage', 'info');
+      hud.show(this.touch ? 'Hold Place to drag the cage' : 'Drag the cage', 'info');
       this.clearPreview();
       this.resetHold();
       return true;

@@ -434,6 +434,27 @@ body[data-touch='true'] .desktop-only {
   height: 104px;
 }
 
+/* Hop sits at the back of the row: used rarely, but it must not be a reach. */
+#touch-jump {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 14px;
+  font-size: 0.72rem;
+}
+
+.look-speed {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+  color: var(--ink-dim);
+}
+
+.look-speed input {
+  width: 170px;
+  accent-color: var(--accent);
+}
+
 #touch-buttons button.active {
   border-color: var(--accent);
   background: rgba(255, 210, 63, 0.32);

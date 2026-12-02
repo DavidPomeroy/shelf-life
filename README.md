@@ -65,11 +65,14 @@ unlocks audio on iOS.
 | Right thumb, anywhere in the right 58% | Look |
 | `Take` | Take the selected product from the cage |
 | Hold `Place` | Place the held product &middot; overstock |
+| Hold `Place` while looking at the cage | Drag it — the other thumb still looks |
+| `Hop` | A small jump |
 | Product chips | Pick which product to take; the badge is the stock left |
 
 The chip strip doubles as the hands display (a green `+1` means one of those is
-in your hand). There is no cage-drag gesture and no jump yet, and portrait mode
-asks for a sideways phone.
+in your hand). Look speed is a slider on the title card, remembered per device;
+portrait mode asks for a sideways phone. `?lite=1` drops the frame rate costs
+(shadows, pixel ratio, atlas size) if the device struggles.
 
 ## Verified behaviour
 

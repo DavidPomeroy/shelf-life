@@ -1,8 +1,14 @@
 import type { Input } from '../core/Input';
 import { getSku, type SkuId } from '../data/skus';
 
-/** Drag deltas are scaled up: a thumb is less precise than a mouse. */
-const LOOK_SCALE = 1.4;
+/* Drag deltas are scaled up: a thumb is less precise than a mouse. The player
+   can change the multiplier from the title card; see `lookSpeed`. */
+const LOOK_SCALE_DEFAULT = 1.4;
+const LOOK_SCALE_MIN = 0.6;
+const LOOK_SCALE_MAX = 2.6;
+
+/** Per-device preference: thumbs differ, and so do phone sizes. */
+const LOOK_SCALE_KEY = 'shelf-life-look-speed';
 
 /** Stick radius in CSS pixels, measured from where the thumb landed. */
 const STICK_RADIUS = 64;
@@ -58,10 +64,13 @@ export class TouchControls {
   private readonly nub: HTMLElement | null;
   private readonly takeButton: HTMLElement | null;
   private readonly placeButton: HTMLElement | null;
+  private readonly jumpButton: HTMLElement | null;
+  private readonly lookSlider: HTMLInputElement | null;
   private readonly strip: HTMLElement | null;
   private readonly disposers: Array<() => void> = [];
 
   private started = false;
+  private lookScale = LOOK_SCALE_DEFAULT;
 
   private lookPointer: number | null = null;
   private lookX = 0;
@@ -85,7 +94,24 @@ export class TouchControls {
     this.nub = root.querySelector<HTMLElement>('#touch-nub');
     this.takeButton = root.querySelector<HTMLElement>('#touch-take');
     this.placeButton = root.querySelector<HTMLElement>('#touch-place');
+    this.jumpButton = root.querySelector<HTMLElement>('#touch-jump');
+    this.lookSlider = root.querySelector<HTMLInputElement>('#touch-look-speed');
     this.strip = root.querySelector<HTMLElement>('#touch-products');
+
+    // Look speed is the one setting worth a control: a thumb is not a mouse, and
+    // the right multiplier depends on the phone and the person holding it.
+    this.lookScale = this.readLookScale();
+    if (this.lookSlider) {
+      this.lookSlider.value = String(this.lookScale);
+      this.listen(this.lookSlider, 'input', this.onLookSpeedInput);
+    }
+
+    if (this.jumpButton) {
+      this.listen(this.jumpButton, 'pointerdown', this.onJumpDown);
+      this.listen(this.jumpButton, 'pointerup', this.onJumpUp);
+      this.listen(this.jumpButton, 'pointercancel', this.onJumpUp);
+      this.listen(this.jumpButton, 'pointerleave', this.onJumpUp);
+    }
 
     if (this.lookArea) {
       this.listen(this.lookArea, 'pointerdown', this.onLookDown);
@@ -204,7 +230,7 @@ export class TouchControls {
     this.lookX = event.clientX;
     this.lookY = event.clientY;
 
-    this.deps.input.addLook(dx * LOOK_SCALE, dy * LOOK_SCALE);
+    this.deps.input.addLook(dx * this.lookScale, dy * this.lookScale);
     event.preventDefault();
   };
 
@@ -283,6 +309,43 @@ export class TouchControls {
     this.deps.input.setVirtualButton(0, false);
   };
 
+  private readonly onJumpDown = (event: PointerEvent): void => {
+    event.preventDefault();
+    this.jumpButton?.classList.add('active');
+    // The same hold-the-Space key the keyboard uses; the player latches the jump.
+    this.deps.input.setVirtualKey('Space', true);
+  };
+
+  private readonly onJumpUp = (): void => {
+    this.jumpButton?.classList.remove('active');
+    this.deps.input.setVirtualKey('Space', false);
+  };
+
+  private readonly onLookSpeedInput = (): void => {
+    const value = Number(this.lookSlider?.value);
+    if (!Number.isFinite(value) || value <= 0) return;
+
+    this.lookScale = Math.min(LOOK_SCALE_MAX, Math.max(LOOK_SCALE_MIN, value));
+    try {
+      localStorage.setItem(LOOK_SCALE_KEY, String(this.lookScale));
+    } catch {
+      // Private browsing can refuse storage; the setting still applies now.
+    }
+  };
+
+  /** Reads the remembered look speed, falling back to the default. */
+  private readLookScale(): number {
+    let stored = Number.NaN;
+    try {
+      stored = Number(localStorage.getItem(LOOK_SCALE_KEY));
+    } catch {
+      /* storage unavailable */
+    }
+
+    if (!Number.isFinite(stored) || stored <= 0) return LOOK_SCALE_DEFAULT;
+    return Math.min(LOOK_SCALE_MAX, Math.max(LOOK_SCALE_MIN, stored));
+  }
+
   // --- Housekeeping --------------------------------------------------------
 
   private readonly onContextMenu = (event: Event): void => {
@@ -314,8 +377,10 @@ export class TouchControls {
     this.deps.input.setTouchAxis(0, 0);
     this.deps.input.setVirtualButton(0, false);
     this.deps.input.setVirtualKey('KeyE', false);
+    this.deps.input.setVirtualKey('Space', false);
     this.takeButton?.classList.remove('active');
     this.placeButton?.classList.remove('active');
+    this.jumpButton?.classList.remove('active');
   }
 
   // --- Product strip -------------------------------------------------------

@@ -285,6 +285,20 @@ check(
   `z ${beforeWalk.player.z} -> ${duringWalk.player.z}`,
 );
 
+// --- Hop --------------------------------------------------------------------
+const beforeHop = await readState();
+await tap(await centreOf('#touch-jump'));
+const airborne = await until(
+  (s) => s.player.y > beforeHop.player.y + 0.2,
+  'the hop to leave the ground',
+);
+check(
+  'the hop button leaves the ground',
+  airborne.player.y > beforeHop.player.y + 0.2,
+  `y ${beforeHop.player.y} -> ${airborne.player.y}`,
+);
+await until((s) => s.grounded, 'the player to land again');
+
 // --- Look -------------------------------------------------------------------
 const look = await centreOf('#touch-look');
 const beforeLook = await readState();

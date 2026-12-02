@@ -71,6 +71,7 @@
     <div id="touch-stick"><i id="touch-nub"></i></div>
     <div id="touch-products" role="group" aria-label="Cage products"></div>
     <div id="touch-buttons">
+      <button id="touch-jump" type="button">Hop</button>
       <button id="touch-take" type="button">Take</button>
       <button id="touch-place" type="button">Place</button>
     </div>
@@ -99,6 +100,10 @@
           <div><dt>Place</dt><dd>Hold to place &middot; overstock</dd></div>
           <div><dt>Chips</dt><dd>Tap a product to change stock</dd></div>
         </dl>
+        <label class="look-speed touch-only" for="touch-look-speed">
+          Look speed
+          <input id="touch-look-speed" type="range" min="0.6" max="2.6" step="0.1" value="1.4" />
+        </label>
         <p id="loading" class="status">Building the shop&hellip;</p>
       </div>
 

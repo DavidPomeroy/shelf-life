@@ -520,7 +520,107 @@ await new Promise((r) => setTimeout(r, 600));
 const shot = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync('verify-shot.png', Buffer.from(shot.data, 'base64'));
 
-check('no uncaught exceptions', pageErrors.length === 0, pageErrors.join(' | ') || 'none');
+// --- Completions (M6) -------------------------------------------------------
+// Fill one slot's every facing with its own product: the last pack must pay the
+// per-pack point plus exactly one slot bonus. The smallest slot the cage can
+// serve keeps this to a handful of round trips.
+const slotsNow = JSON.parse(
+  await evaluate('JSON.stringify(window.__shelfLife.game.debugSlotPositions())'),
+);
+const cageNow = (await readState()).cage.map((entry) => entry.skuId);
+const fillSlot = slotsNow
+  .filter((slot) => cageNow.includes(slot.skuId))
+  .sort((a, b) => a.capacity - b.capacity)[0];
+
+if (fillSlot) {
+  await evaluate(`window.__shelfLife.game.debugStandAtSlot(${JSON.stringify(fillSlot.id)})`);
+  await new Promise((r) => setTimeout(r, 500));
+
+  const beforeFill = await readState();
+  const remaining = fillSlot.capacity - fillSlot.filled;
+
+  for (let placed = 0; placed < remaining; placed += 1) {
+    const cage = (await readState()).cage;
+    const index = cage.findIndex((entry) => entry.skuId === fillSlot.skuId);
+    await evaluate(`window.__shelfLife.game.debugSelectCageProduct(${index})`);
+    await pressKey('KeyE');
+    await until((s) => s.carried.includes(fillSlot.skuId), 'the slot product in hand');
+    await aimAt(fillSlot);
+    await holdMouse(700);
+  }
+
+  const afterFill = await readState();
+  check(
+    'filling a slot pays one slot bonus',
+    afterFill.score.slotsCompleted === beforeFill.score.slotsCompleted + 1,
+    `${beforeFill.score.slotsCompleted} -> ${afterFill.score.slotsCompleted} slots`,
+  );
+  check(
+    'the slot bonus sits on top of the packs',
+    afterFill.score.score === beforeFill.score.score + remaining + 2,
+    `${beforeFill.score.score} -> ${afterFill.score.score} for ${remaining} packs + slot`,
+  );
+} else {
+  check('a slot in the run can be filled', false, 'no cage slot found');
+}
+
+// --- Run clear (M6) ---------------------------------------------------------
+// Empty the cage the way a finished run does: the game must pay the run bonus
+// and hand over the next run.
+const beforeRun = await readState();
+await evaluate(`(() => {
+  const cage = window.__shelfLife.game.cageContents;
+  let taken = 0;
+  while (cage.count > 0) {
+    const first = cage.distinctSkus()[0];
+    if (!first) break;
+    cage.takeSku(first.skuId);
+    taken += 1;
+    if (taken > 5000) break;
+  }
+})()`);
+const afterRun = await until(
+  (s) => s.run.runsCleared === beforeRun.run.runsCleared + 1,
+  'the run to clear',
+);
+check(
+  'clearing the cage pays the run bonus',
+  afterRun.score.score === beforeRun.score.score + 25,
+  `${beforeRun.score.score} -> ${afterRun.score.score}`,
+);
+check(
+  'clearing a run hands over the next one',
+  afterRun.run.packsLeft > 0 && afterRun.run.label !== beforeRun.run.label,
+  `${beforeRun.run.label} -> ${afterRun.run.label}, ${afterRun.run.packsLeft} packs`,
+);
+
+// --- Grade and results (M6) -------------------------------------------------
+await evaluate('window.__shelfLife.game.debugEndShift()');
+await new Promise((r) => setTimeout(r, 500));
+
+const resultsShown = await evaluate(
+  "!document.getElementById('results').classList.contains('hidden')",
+);
+const gradeLetter = (
+  await evaluate("document.getElementById('results-grade-letter').textContent")
+).trim();
+const gradeDetail = await evaluate(
+  "document.getElementById('results-grade-detail').textContent",
+);
+const quotaLine = await evaluate("document.getElementById('results-quota').textContent");
+const bestLine = await evaluate("document.getElementById('results-best').textContent");
+
+check('the shift ends with a results screen', resultsShown === true, `shown=${resultsShown}`);
+check(
+  'the results carry a grade',
+  /^[SABCD]$/.test(gradeLetter),
+  `${gradeLetter} (${gradeDetail})`,
+);
+check(
+  'the results carry a quota and a best score',
+  quotaLine.includes('packs') && /best/i.test(bestLine),
+  `${quotaLine} · ${bestLine}`,
+);
 
 // --- Planogram (M2) -------------------------------------------------------
 check(
@@ -558,6 +658,8 @@ check(
   labels.labelled === labels.slots,
   `${labels.labelled} labels for ${labels.slots} slots`,
 );
+
+check('no uncaught exceptions', pageErrors.length === 0, pageErrors.join(' | ') || 'none');
 
 console.log(results.map((r) => r.line).join('\n'));
 console.log('\nScreenshot written to verify-shot.png');

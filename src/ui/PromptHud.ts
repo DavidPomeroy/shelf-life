@@ -26,6 +26,7 @@ export class PromptHud {
   private readonly bar: HTMLElement | null;
   private readonly fill: HTMLElement | null;
   private readonly carried: HTMLElement | null;
+  private readonly toastElement: HTMLElement | null;
   private readonly run: HTMLElement | null;
   private readonly runTitle: HTMLElement | null;
   private readonly runPacks: HTMLElement | null;
@@ -36,6 +37,7 @@ export class PromptHud {
   private lastCarriedSignature = '';
   private lastRunSignature = '';
   private lastScoreSignature = '';
+  private toastTimer: number | null = null;
 
   constructor(root: ParentNode = document) {
     this.prompt = root.querySelector<HTMLElement>('#prompt');
@@ -43,6 +45,7 @@ export class PromptHud {
     this.bar = root.querySelector<HTMLElement>('#prompt-bar');
     this.fill = root.querySelector<HTMLElement>('#prompt-fill');
     this.carried = root.querySelector<HTMLElement>('#carried');
+    this.toastElement = root.querySelector<HTMLElement>('#toast');
     this.run = root.querySelector<HTMLElement>('#run');
     this.runTitle = root.querySelector<HTMLElement>('#run-title');
     this.runPacks = root.querySelector<HTMLElement>('#run-packs');
@@ -72,6 +75,27 @@ export class PromptHud {
   hide(): void {
     this.prompt?.classList.add('hidden');
     this.bar?.classList.add('hidden');
+  }
+
+  /**
+   * A short-lived message that the interaction prompt cannot overwrite.
+   *
+   * The centre prompt is rewritten every frame by whatever the crosshair is on,
+   * so a milestone announced there would survive for 16ms. Completions get their
+   * own line instead.
+   */
+  toast(message: string, tone: PromptTone = 'good'): void {
+    if (!this.toastElement) return;
+
+    this.toastElement.textContent = message;
+    this.toastElement.dataset.tone = tone;
+    this.toastElement.classList.remove('hidden');
+
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastElement?.classList.add('hidden');
+      this.toastTimer = null;
+    }, 2200);
   }
 
   /**

@@ -23,6 +23,7 @@ import type { SkuId } from '../data/skus';
 import { Clock } from '../ui/Clock';
 import { PromptHud, type RunView } from '../ui/PromptHud';
 import { TouchControls, type TouchView } from '../ui/TouchControls';
+import { gradeShift, type ShiftReport } from './Scoring';
 import { Scoring } from './Scoring';
 import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
@@ -127,8 +128,10 @@ export class Game {
   private readonly runsTarget: number;
   /** Which run the cage currently holds. */
   private runIndex = 0;
-  /** Runs finished this shift. The shift ends on the clock, not on the cage. */
-  private runsCleared = 0;
+  /** Wrong placements when the current run started: a perfect run adds none. */
+  private wrongAtRunStart = 0;
+  /** The results screen is built once, not every frame it is visible. */
+  private resultsShown = false;
 
   private cameraMode: CameraMode = 'first-person';
 
@@ -321,7 +324,18 @@ export class Game {
     };
     cage: Array<{ skuId: string; count: number }>;
     cageRemaining: number;
-    score: { score: number; correct: number; wrong: number; overstocked: number };
+    score: {
+      score: number;
+      correct: number;
+      wrong: number;
+      overstocked: number;
+      slotsCompleted: number;
+      baysCompleted: number;
+      runsCleared: number;
+      perfectRuns: number;
+    };
+    packsPlaced: number;
+    grade: { letter: string; detail: string };
     overstock: number;
     run: {
       index: number;
@@ -372,6 +386,8 @@ export class Game {
       cage: this.cageContents.distinctSkus(),
       cageRemaining: this.cageContents.count,
       score: this.scoring.summary,
+      packsPlaced: this.scoring.packsPlaced,
+      grade: gradeShift(this.shiftReport()),
       overstock: this.world.overstock.total,
       run: {
         index: this.runIndex,
@@ -381,7 +397,7 @@ export class Game {
         packsLeft: this.cageContents.count,
         slotsFull: view?.slotsFull ?? 0,
         slotsTotal: view?.slotsTotal ?? 0,
-        runsCleared: this.runsCleared,
+        runsCleared: this.scoring.summary.runsCleared,
         runsTarget: this.runsTarget,
       },
       shop: {
@@ -463,16 +479,62 @@ export class Game {
   private finishRun(): void {
     if (this.runs.length === 0) return;
 
-    this.runsCleared += 1;
+    const cleared = this.runs[this.runIndex];
+    const perfect =
+      cleared !== undefined &&
+      this.runIsPerfect(cleared) &&
+      this.scoring.summary.wrong === this.wrongAtRunStart;
+
+    const points = this.scoring.runCleared(perfect);
+    this.audio.playRunComplete();
+    this.hud.toast(
+      `Run complete — ${cleared?.label ?? 'shelf'} +${points}${perfect ? ' · perfect' : ''}`,
+      'good',
+    );
+
+    this.wrongAtRunStart = this.scoring.summary.wrong;
     this.runIndex = (this.runIndex + 1) % this.runs.length;
 
-    const run = this.runs[this.runIndex];
-    if (!run) return;
+    const next = this.runs[this.runIndex];
+    if (!next) return;
 
-    this.cageContents.load(run.load);
+    this.cageContents.load(next.load);
     this.audio.playCageRestock();
-    this.hud.setRun(this.runView(run));
+    this.hud.setRun(this.runView(next));
     this.hud.pulseRun();
+  }
+
+  /** Every facing of every slot in the run is full. */
+  private runIsPerfect(run: Run): boolean {
+    return run.slots.every((slot) => slot.filled >= slot.capacity);
+  }
+
+  /**
+   * The shift in the terms the grade is computed from: the runs the player was
+   * handed, so far, and how much of that shelf is full.
+   */
+  private shiftReport(): ShiftReport {
+    const summary = this.scoring.summary;
+    let slotsTotal = 0;
+    let slotsFull = 0;
+
+    for (let index = 0; index <= this.runIndex && index < this.runs.length; index += 1) {
+      const run = this.runs[index];
+      if (!run) continue;
+      slotsTotal += run.slots.length;
+      for (const slot of run.slots) {
+        if (slot.filled >= slot.capacity) slotsFull += 1;
+      }
+    }
+
+    return {
+      runsCleared: summary.runsCleared,
+      runsTarget: this.runsTarget,
+      slotsFull,
+      slotsTotal,
+      correct: summary.correct,
+      wrong: summary.wrong,
+    };
   }
 
   /** The run strip's view of a run: label, packs left, slots filled. */
@@ -569,6 +631,14 @@ export class Game {
     this.touchControls?.begin();
   }
 
+  /**
+   * Test/dev hook: select a cage product by index. The touch chip strip uses the
+   * same call; the keyboard only has digits 1-9, and a run can carry twelve.
+   */
+  debugSelectCageProduct(index: number): void {
+    this.interaction.selectCageProduct(index);
+  }
+
   /** Test/dev hook: end the shift now, so results are reachable in a test. */
   debugEndShift(): void {
     this.shiftElapsed = this.shiftSeconds;
@@ -586,10 +656,20 @@ export class Game {
   }
 
   /** Test/dev hook: every slot's world position, for scripting aim. */
-  debugSlotPositions(): Array<{ id: string; skuId: string; x: number; y: number; z: number }> {
+  debugSlotPositions(): Array<{
+    id: string;
+    skuId: string;
+    capacity: number;
+    filled: number;
+    x: number;
+    y: number;
+    z: number;
+  }> {
     return this.world.slotPickers.map(({ slot, anchor }) => ({
       id: slot.id,
       skuId: slot.skuId,
+      capacity: slot.capacity,
+      filled: slot.filled,
       x: anchor.position.x,
       y: anchor.position.y + 0.2,
       z: anchor.position.z,
@@ -699,20 +779,77 @@ export class Game {
     this.renderer.setSize(width, height, false);
   };
 
-  /** Reveal the end-of-shift results overlay with the final score breakdown. */
+  /** Reveal the end-of-shift results: score, grade and the personal best. */
   private showResults(): void {
+    // Called every frame the shift is over; the best score must only be written
+    // once, or the "new best" flag would flip on the second frame.
+    if (this.resultsShown) return;
+
     const results = document.getElementById('results');
     const scoreValue = document.getElementById('results-score-value');
     const scoreDetail = document.getElementById('results-score-detail');
     if (!results || !scoreValue || !scoreDetail) return;
 
+    this.resultsShown = true;
+
     const summary = this.scoring.summary;
+    const report = this.shiftReport();
+    const grade = gradeShift(report);
+    const best = this.rememberBest(summary.score);
+
     results.classList.remove('hidden');
     scoreValue.textContent = String(summary.score);
 
     const parts = [`Shift ${this.shiftNumber}`, `${summary.correct} right`, `${summary.wrong} wrong`];
     if (summary.overstocked > 0) parts.push(`${summary.overstocked} overstock`);
     scoreDetail.textContent = parts.join(' · ');
+
+    const gradeLetter = document.getElementById('results-grade-letter');
+    if (gradeLetter) gradeLetter.textContent = grade.letter;
+
+    const gradeDetail = document.getElementById('results-grade-detail');
+    if (gradeDetail) gradeDetail.textContent = grade.detail;
+
+    const quota = document.getElementById('results-quota');
+    if (quota) {
+      const packWord = this.scoring.packsPlaced === 1 ? 'pack' : 'packs';
+      const slotWord = summary.slotsCompleted === 1 ? 'slot' : 'slots';
+      const bayWord = summary.baysCompleted === 1 ? 'bay' : 'bays';
+      quota.textContent = [
+        `${this.scoring.packsPlaced} ${packWord}`,
+        `${summary.slotsCompleted} ${slotWord}`,
+        `${summary.baysCompleted} ${bayWord}`,
+      ].join(' · ');
+    }
+
+    const bestLine = document.getElementById('results-best');
+    if (bestLine) {
+      bestLine.textContent = best.improved ? `New best — ${best.score}` : `Best ${best.score}`;
+      bestLine.dataset.improved = String(best.improved);
+    }
+  }
+
+  /**
+   * Remembers the best score for this shift number, so the ramp has a target
+   * beyond the grade. It is per shift: shift 4 is a different game to shift 1.
+   */
+  private rememberBest(score: number): { score: number; improved: boolean } {
+    const key = `shelf-life-best-${this.shiftNumber}`;
+    let best = 0;
+    try {
+      best = Number(localStorage.getItem(key)) || 0;
+    } catch {
+      // Storage can be refused; the grade still shows.
+    }
+
+    if (score <= best) return { score: best, improved: false };
+
+    try {
+      localStorage.setItem(key, String(score));
+    } catch {
+      /* storage unavailable */
+    }
+    return { score, improved: true };
   }
 }
 

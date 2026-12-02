@@ -28,6 +28,10 @@
         <span id="stat-fill">0/0</span> stocked
       </div>
 
+      <!-- Milestone callouts. Separate from the prompt, which is rewritten
+           every frame by whatever the crosshair is on. -->
+      <div id="toast" class="hidden" role="status" aria-live="polite"></div>
+
       <div id="carried"></div>
 
       <div id="score" aria-live="polite">
@@ -116,6 +120,12 @@
             <span id="results-score-value">0</span>
             <span id="results-score-detail">0 right &middot; 0 wrong &middot; 0 overstock</span>
           </div>
+          <div id="results-grade">
+            <span id="results-grade-letter">&mdash;</span>
+            <span id="results-grade-detail"></span>
+          </div>
+          <p id="results-quota" class="results-line">0 packs &middot; 0 slots &middot; 0 bays</p>
+          <p id="results-best" class="results-line">Best 0</p>
           <button id="results-restart">Start new shift</button>
         </div>
       </div>

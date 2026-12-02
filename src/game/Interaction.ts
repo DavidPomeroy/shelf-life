@@ -246,6 +246,22 @@ export class Interaction {
     const placed = getSku(placedSku);
     scoring.place(slot.skuId, placedSku);
 
+    // Slot and bay completions are detected here because this is the only place
+    // that knows which slot was just filled. `filled` only ever increases, so
+    // each of these fires exactly once.
+    const slotFull = slot.filled >= slot.capacity;
+    const bayFull = slotFull && this.isBayFull(slot);
+    let callout = '';
+
+    if (slotFull) {
+      callout += ` · slot full +${scoring.slotComplete()}`;
+      this.deps.audio.playSlotComplete(scoring.summary.slotsCompleted - 1);
+    }
+    if (bayFull) {
+      callout += ` · bay ${slot.bayId} full +${scoring.bayComplete()}`;
+      this.deps.audio.playBayComplete();
+    }
+
     // Disarm before the feedback: the hold is spent. If audio or the HUD threw,
     // leaving it charged would place the next held item on the following frame.
     this.clearPreview();
@@ -255,9 +271,16 @@ export class Interaction {
     else this.deps.audio.playPlaceWrong();
 
     hud.show(
-      hasMatch ? `+1 — ${placed.name}` : `-1 — ${placed.name} does not go here`,
+      `${hasMatch ? '+1' : '-1'} — ${placed.name}${callout}`,
       hasMatch ? 'good' : 'bad',
     );
+  }
+
+  /** True when every slot on the shelf it belongs to is full. */
+  private isBayFull(slot: PlanogramSlot): boolean {
+    const bay = this.deps.world.planogram.bayById.get(slot.bayId);
+    if (!bay) return false;
+    return bay.slots.every((entry) => entry.filled >= entry.capacity);
   }
 
   /** Standing at the overstock cage with something to put down. */

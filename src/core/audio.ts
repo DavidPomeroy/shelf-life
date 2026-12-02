@@ -192,6 +192,53 @@ export class Audio {
     });
   }
 
+  /** A slot's last facing: a tick that climbs along the shelf run. */
+  playSlotComplete(step = 0): void {
+    const ctx = this.open();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    // Twelve steps to the octave, so filling a bay plays a rising figure.
+    const base = 784 * 2 ** (Math.min(Math.max(step, 0), 11) / 12);
+    this.tone(ctx, t, { type: 'sine', from: base, duration: 0.09, peak: 0.1 });
+    this.tone(ctx, t + 0.06, { type: 'sine', from: base * 1.5, duration: 0.16, peak: 0.12 });
+  }
+
+  /** A whole bay full: a triad, clearly bigger than a slot tick. */
+  playBayComplete(): void {
+    const ctx = this.open();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    [523.25, 659.25, 783.99].forEach((frequency, index) => {
+      this.tone(ctx, t + index * 0.07, {
+        type: 'triangle',
+        from: frequency,
+        duration: 0.32,
+        peak: 0.14,
+      });
+    });
+  }
+
+  /** A run cleared: the biggest cue in the loop, with a little dust on top. */
+  playRunComplete(): void {
+    const ctx = this.open();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    [523.25, 659.25, 783.99, 1046.5].forEach((frequency, index) => {
+      const last = index === 3;
+      this.tone(ctx, t + index * 0.1, {
+        type: 'triangle',
+        from: frequency,
+        duration: last ? 0.6 : 0.3,
+        peak: last ? 0.18 : 0.15,
+      });
+    });
+
+    this.noiseBurst(ctx, t, { filter: 'bandpass', frequency: 3000, q: 0.8, duration: 0.12, peak: 0.05 });
+  }
+
   /**
    * Low rumble while the cage is dragged. Called every frame of a drag, so it
    * re-tunes one persistent voice instead of building a new cue each time.

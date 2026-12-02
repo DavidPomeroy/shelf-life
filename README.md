@@ -51,7 +51,9 @@ npm run dev        # http://localhost:5173
 | `H` | Hide/show the debug panel and frame readout |
 
 The bottom-right of the screen shows what you are holding; the centre prompt
-tells you what `E` or the mouse will do next.
+tells you what `E` or the mouse will do next. Milestones — a full slot, a full
+bay, a cleared cage — announce themselves in their own line above the crosshair,
+because the centre prompt is rewritten every frame by whatever you are aiming at.
 
 ### On a phone
 
@@ -255,6 +257,15 @@ These were chosen up front and the code assumes them:
 - **Wrong placements are allowed and cost a point.** Refusing them would be a
   cheaper lesson and a less interesting one. The mistake also occupies a facing,
   so it costs you capacity as well as score.
+- **Completions are the beats of a run.** The last facing of a slot (+2), the
+  last slot of a bay (+10) and an empty cage (+25, plus 25 more for a run with
+  every facing filled and nothing misplaced) are what turn 129 placements into a
+  shape. They fire from `Interaction.commit`, where the filled slot is known, and
+  `filled` only ever increases, so each one fires exactly once.
+- **The shift is graded.** `gradeShift` weighs runs cleared (60%), the shelf it
+  handed you (20%) and accuracy (20%); `S` is reserved for clearing the target
+  with no mistakes. The best score is remembered per shift number, because shift
+  4 is a different game to shift 1.
 - **Colour cannot identify 192 products, so the shelf edges carry text.** The
   name on the price strip is what makes a slot findable; shape and colour are
   hints. Bands are coloured per *category* for exactly this reason — 192
@@ -279,7 +290,9 @@ These were chosen up front and the code assumes them:
 - Run size: `Game.ts` — `BAYS_PER_RUN_BASE`, `SHIFTS_PER_EXTRA_BAY` and
   `BAYS_PER_RUN_MAX` (how much shelf one cage serves), `RUN_SPARES` (packs that
   no facing wants, so they go to overstock) and `RUNS_TARGET`.
-- Scoring: `Scoring.ts` — `POINTS_CORRECT` and `POINTS_WRONG`.
+- Scoring: `Scoring.ts` — `POINTS_CORRECT`, `POINTS_WRONG`, `POINTS_SLOT`,
+  `POINTS_BAY`, `POINTS_RUN`, `POINTS_PERFECT_RUN`, and the weights in
+  `gradeShift`.
 - Shelf labels: `ShelfLabels.ts` — `CELL_W`/`CELL_H` and `LABEL_W`/`LABEL_H`
   trade atlas memory against how far away the text stays readable.
 - Shop shape: `World.ts` — `GONDOLA_X`, `GONDOLA_LENGTH`, `BAYS_PER_UNIT`, and
@@ -320,21 +333,21 @@ labels and the other side looked perfect. Check both faces of an aisle.
 
 ## Known gaps
 
-- **A run's shelf can be filled, but nothing says "well done" yet.** Slots and
-  bays complete silently, there is no bonus and no end-of-shift grade, so the
-  only feedback that a run went well is the score.
+- **A misplaced pack cannot be taken back off the shelf.** It sits there for the
+  rest of the shift, holding a facing hostage — and now it also costs you the
+  bay bonus and the perfect-run bonus, which makes the missing pick-up verb the
+  most obvious next piece of work.
 - The cage is towed, not pushed. Because it follows you, walking back to it is
   free — which weakens the two-item carry limit that the design leans on.
   Making the cage a body you push and leave behind is M5, and it is what will
   finally make cage *position* matter.
-- **A misplaced pack cannot be taken back off the shelf.** It sits there for the
-  rest of the shift, holding a facing hostage. There is no "pick up" verb yet.
-- **The shop is still larger than a shift.** 2226 facings across 192 slots; a
-  200-pack cage covers under a tenth of it. Whether a shift should aim to finish
-  the shop or just to score well is the open M4 question.
+- **The shop is still larger than a shift.** 2719 facings across 248 slots; a
+  ~130-pack run covers a twentieth of it. Runs are the answer for now, but
+  whether a shift should aim to finish the shop or just to score well is still
+  open.
 - **The label atlas is one 4608×720 texture (~13 MB of video memory).** Fine on
-  a desktop; it is the first thing to shrink if this ever needs to run on a
-  phone.
+  a desktop, and `?lite=1` quarters it for a phone, but it is the first thing to
+  shrink further.
 - Dropping or returning a held item is impossible; you can only place it.
 - Movement is keyboard and mouse only. `Input.ts` has no touch path yet.
 

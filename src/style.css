@@ -50,7 +50,8 @@ body {
   transition: opacity 160ms ease;
 }
 
-body[data-pointer-locked='true'] #crosshair {
+body[data-pointer-locked='true'] #crosshair,
+body[data-in-control='true'] #crosshair {
   opacity: 1;
 }
 
@@ -339,6 +340,211 @@ body[data-pointer-locked='true'] #crosshair {
   background: rgba(255, 210, 63, 0.25);
 }
 
+/* --- Touch controls --------------------------------------------------- */
+
+body[data-touch='true'] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Only one control scheme is ever on screen. */
+body:not([data-touch='true']) .touch-only {
+  display: none;
+}
+
+body[data-touch='true'] .desktop-only {
+  display: none;
+}
+
+#touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#touch.hidden {
+  display: none;
+}
+
+/* Look area: the right 58% of the screen, under the thumb that aims. */
+#touch-look {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 42%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#touch-stick {
+  position: absolute;
+  left: calc(20px + env(safe-area-inset-left));
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 13, 18, 0.26);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#touch-nub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+#touch-buttons {
+  position: absolute;
+  right: calc(18px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+#touch-buttons button {
+  pointer-events: auto;
+  touch-action: none;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  background: rgba(10, 13, 18, 0.45);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+#touch-place {
+  width: 104px;
+  height: 104px;
+}
+
+#touch-buttons button.active {
+  border-color: var(--accent);
+  background: rgba(255, 210, 63, 0.32);
+}
+
+#touch-products {
+  position: absolute;
+  left: 42%;
+  right: calc(18px + env(safe-area-inset-right));
+  bottom: calc(140px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+  padding: 4px;
+  overflow-x: auto;
+  pointer-events: auto;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+
+#touch-products::-webkit-scrollbar {
+  display: none;
+}
+
+.touch-chip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: rgba(10, 13, 18, 0.66);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.touch-chip i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--chip, #ffffff);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.touch-chip b {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.touch-chip em {
+  font-style: normal;
+  font-weight: 700;
+  color: #7ddc8a;
+}
+
+.touch-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: rgba(255, 210, 63, 0.2);
+}
+
+/* Portrait leaves no room for two thumbs on a first-person view. */
+#touch-rotate {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  body[data-touch='true'] #touch-rotate {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: 2rem;
+    background: rgba(8, 10, 14, 0.94);
+    color: var(--ink);
+    font-weight: 700;
+    text-align: center;
+    pointer-events: auto;
+  }
+}
+
+/* The touch HUD needs the bottom of the screen for thumbs. */
+body[data-touch='true'] #carried,
+body[data-touch='true'] #stats {
+  display: none;
+}
+
+body[data-touch='true'] #prompt {
+  bottom: 50%;
+}
+
+/* A 120px clock is a third of a phone's height. Shrink it, and move it clear of
+   the score and run strip in the top-left. */
+body[data-touch='true'] #clock {
+  top: calc(8px + env(safe-area-inset-top));
+  left: auto;
+  right: calc(12px + env(safe-area-inset-right));
+  transform: none;
+  width: 76px;
+  height: 76px;
+}
+
+body[data-touch='true'] #score {
+  padding: 0.3rem 0.6rem;
+}
+
+body[data-touch='true'] #score-value {
+  font-size: 1.2rem;
+}
+
 /* --- Debug frame readout --------------------------------------------- */
 
 #stats {
@@ -387,9 +593,13 @@ body[data-pointer-locked='true'] #crosshair {
   transition: opacity 200ms ease, visibility 200ms ease;
 }
 
-body[data-pointer-locked='true'] #lock-hint {
+body[data-pointer-locked='true'] #lock-hint,
+body[data-in-control='true'] #lock-hint {
   opacity: 0;
   visibility: hidden;
+  /* Release input immediately: the fade takes 200ms, and until it ends the
+     overlay would still swallow taps aimed at the touch controls beneath it. */
+  pointer-events: none;
 }
 
 #lock-hint h1 {

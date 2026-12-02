@@ -21,6 +21,7 @@ import { planRuns, type Run } from './Runs';
 import type { SkuId } from '../data/skus';
 import { Clock } from '../ui/Clock';
 import { PromptHud, type RunView } from '../ui/PromptHud';
+import { TouchControls, type TouchView } from '../ui/TouchControls';
 import { Scoring } from './Scoring';
 import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
@@ -101,6 +102,12 @@ export class Game {
   private readonly clock = new Clock();
   /** Procedural SFX. Initialized on first pointer-lock click. */
   private readonly audio = Audio.instance;
+  /**
+   * True on a phone or tablet, where the game is driven by the touch overlay
+   * instead of a locked pointer. Decided once, before anything reads it.
+   */
+  private readonly touch = TouchControls.supported();
+  private readonly touchControls: TouchControls | null;
   private readonly loop: Loop;
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
@@ -162,6 +169,8 @@ export class Game {
 
     this.input = new Input(canvas);
     this.input.onLockChange = (locked) => this.handleLockChange(locked);
+    // A thumb cannot lock a pointer, so a tap on the canvas must not try.
+    this.input.lockOnClick = !this.touch;
 
     this.physics = new Physics();
     const anisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), 8);
@@ -213,6 +222,7 @@ export class Game {
       hud: this.hud,
       scoring: this.scoring,
       audio: this.audio,
+      touch: this.touch,
     });
 
     this.orbit = new OrbitControls(this.camera, canvas);
@@ -235,6 +245,17 @@ export class Game {
         facings: this.world.fillSummary.facings,
       },
     });
+
+    // Touch players get their own overlay; the debug panel is desktop only.
+    document.body.dataset.touch = String(this.touch);
+    this.touchControls = this.touch
+      ? new TouchControls({
+          input: this.input,
+          onStart: () => this.beginShift(),
+          onSelect: (index) => this.interaction.selectCageProduct(index),
+        })
+      : null;
+    if (this.touch) this.debug.setVisible(false);
 
     this.loop = new Loop(this.fixedUpdate, this.renderFrame);
 
@@ -259,6 +280,19 @@ export class Game {
   }
 
   /**
+   * The player asked to start. A desktop gets a pointer lock; a touch screen gets
+   * a touch session, because there is no pointer to lock.
+   */
+  beginControl(): void {
+    if (this.touch) {
+      this.beginTouch();
+      return;
+    }
+
+    this.requestPointerLock();
+  }
+
+  /**
    * Snapshot of the simulation state. Used by the headless smoke test and handy
    * in the browser console while tuning movement.
    */
@@ -268,6 +302,11 @@ export class Game {
     grounded: boolean;
     speed: number;
     carried: readonly SkuId[];
+    /** True when a touch overlay is driving the game. */
+    touch: boolean;
+    /** Which cage product is selected. */
+    cageSelected: number;
+    view: { yaw: number; pitch: number };
     cage: Array<{ skuId: string; count: number }>;
     cageRemaining: number;
     score: { score: number; correct: number; wrong: number; overstocked: number };
@@ -306,6 +345,12 @@ export class Game {
       grounded: this.player.isGrounded,
       speed: Number(this.player.speed.toFixed(2)),
       carried: this.carry.skus,
+      touch: this.touch,
+      cageSelected: this.interaction.selected,
+      view: {
+        yaw: Number(this.player.yaw.toFixed(4)),
+        pitch: Number(this.player.pitch.toFixed(4)),
+      },
       cage: this.cageContents.distinctSkus(),
       cageRemaining: this.cageContents.count,
       score: this.scoring.summary,
@@ -339,6 +384,7 @@ export class Game {
 
   dispose(): void {
     this.loop.stop();
+    this.touchControls?.dispose();
     this.input.dispose();
     this.orbit.dispose();
     this.debug.dispose();
@@ -426,6 +472,22 @@ export class Game {
     };
   }
 
+  /**
+   * The touch strip's view: what is left in the cage, how much is already in
+   * hand, and which product is picked.
+   */
+  private touchView(): TouchView {
+    const carried = this.carry.skus;
+    return {
+      products: this.cageContents.distinctSkus().map(({ skuId, count }) => ({
+        skuId,
+        count,
+        carried: carried.filter((id) => id === skuId).length,
+      })),
+      selected: this.interaction.selected,
+    };
+  }
+
   private readonly renderFrame = (_alpha: number, frameDt: number): void => {
     // Key edges are cleared in `finally`: if a system throws mid-frame, leaving
     // "E was pressed" armed would fire the same take again on the next frame.
@@ -448,6 +510,7 @@ export class Game {
       this.hud.setScore(this.scoring.summary);
       const run = this.runs[this.runIndex];
       this.hud.setRun(run ? this.runView(run) : null);
+      this.touchControls?.update(this.touchView());
 
       if (this.shiftEnded) this.showResults();
     } else {
@@ -478,6 +541,14 @@ export class Game {
   debugTakeControl(): void {
     this.input.pointerLocked = true;
     this.handleLockChange(true);
+  }
+
+  /**
+   * First tap on a touch device. That gesture is what takes control, and going
+   * through here keeps the tap inside the handler that unlocks audio on iOS.
+   */
+  beginTouch(): void {
+    this.touchControls?.begin();
   }
 
   /** Test/dev hook: end the shift now, so results are reachable in a test. */
@@ -554,7 +625,8 @@ export class Game {
       this.orbit.update();
     } else {
       this.orbit.enabled = false;
-      this.input.lockOnClick = true;
+      // A touch UI never wants a pointer lock, even after the orbit camera.
+      this.input.lockOnClick = !this.touch;
     }
   }
 
@@ -576,17 +648,28 @@ export class Game {
     if (locked) {
       // Taking control is what starts the shift. Losing it pauses the game, so
       // a pause cannot be used to stock shelves against a frozen clock.
-      this.shiftStarted = true;
-      Audio.boot();
+      this.beginShift();
       return;
     }
 
+    document.body.dataset.inControl = 'false';
     this.options.onStatus('Paused -- click to take control');
   }
 
-  /** True while the player has pointer control: the shift runs only then. */
+  /**
+   * The player has taken control: start the shift and open the audio context.
+   * On a desktop that is the pointer lock; on a phone it is the first tap, which
+   * keeps the call inside the user gesture iOS needs before it will make sound.
+   */
+  private beginShift(): void {
+    this.shiftStarted = true;
+    Audio.boot();
+    document.body.dataset.inControl = 'true';
+  }
+
+  /** True while the player has control: a locked pointer, or a touch session. */
   private get inControl(): boolean {
-    return this.input.pointerLocked;
+    return this.input.hasControl;
   }
 
   private readonly handleResize = (): void => {

@@ -33,6 +33,7 @@ npm run dev        # http://localhost:5173
 | `npm run preview` | Serve the production build at `/shelf-life/` |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run verify` | Headless Chrome smoke test (see below) |
+| `npm run verify:touch` | The same, on an emulated phone with touch events |
 
 ## Controls
 
@@ -51,6 +52,24 @@ npm run dev        # http://localhost:5173
 
 The bottom-right of the screen shows what you are holding; the centre prompt
 tells you what `E` or the mouse will do next.
+
+### On a phone
+
+The game picks touch controls on a coarse pointer (force them anywhere with
+`?touch=1`). Tap the title card to start; that tap is also the gesture that
+unlocks audio on iOS.
+
+| Input | Action |
+| --- | --- |
+| Left thumb, anywhere in the left third | Walk; push past 90% to hurry |
+| Right thumb, anywhere in the right 58% | Look |
+| `Take` | Take the selected product from the cage |
+| Hold `Place` | Place the held product &middot; overstock |
+| Product chips | Pick which product to take; the badge is the stock left |
+
+The chip strip doubles as the hands display (a green `+1` means one of those is
+in your hand). There is no cage-drag gesture and no jump yet, and portrait mode
+asks for a sideways phone.
 
 ## Verified behaviour
 

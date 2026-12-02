@@ -121,6 +121,13 @@ export class DebugPanel {
     this.gui.destroy();
   }
 
+  /** Shows or hides the panel and the frame readout. Touch hides it at boot. */
+  setVisible(visible: boolean): void {
+    this.guiVisible = visible;
+    this.gui.show(visible);
+    this.statsElement?.classList.toggle('hidden', !visible);
+  }
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (isTypingTarget(event.target)) return;
 
@@ -130,9 +137,7 @@ export class DebugPanel {
         this.state.cameraMode === 'first-person' ? 'orbit' : 'first-person';
       this.options.onCameraMode(next);
     } else if (event.code === 'KeyH') {
-      this.guiVisible = !this.guiVisible;
-      this.gui.show(this.guiVisible);
-      this.statsElement?.classList.toggle('hidden', !this.guiVisible);
+      this.setVisible(!this.guiVisible);
     }
   };
 }

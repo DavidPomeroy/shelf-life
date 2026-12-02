@@ -35,14 +35,16 @@ async function boot(): Promise<void> {
     Object.assign(window, { __shelfLife: { game } });
   }
 
-  // The overlay covers the canvas, so it has to forward the click that grants
-  // pointer lock. Once locked, the overlay is visibility:hidden and stops
-  // receiving events on its own.
-  lockHint?.addEventListener('click', () => game.requestPointerLock());
+  // The overlay covers the canvas, so it has to forward the gesture that grants
+  // control: a pointer lock on a desktop, the first tap on a touch screen. Once
+  // control is taken the overlay is visibility:hidden and stops receiving events.
+  lockHint?.addEventListener('click', () => {
+    game.beginControl();
+  });
   lockHint?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      game.requestPointerLock();
+      game.beginControl();
     }
   });
 

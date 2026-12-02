@@ -46,6 +46,8 @@ export interface InteractionDeps {
   readonly hud: PromptHud;
   readonly scoring: Scoring;
   readonly audio: Audio;
+  /** Prompts name the buttons the player actually has in their hands. */
+  readonly touch: boolean;
 }
 
 /** What the crosshair is on. */
@@ -191,7 +193,7 @@ export class Interaction {
     if (!input.isMouseDown(0)) {
       hud.show(
         hasMatch
-          ? `Hold left mouse — place ${wanted.name}`
+          ? `${this.holdCta} — place ${wanted.name}`
           : `Wrong product — this slot needs ${wanted.name}`,
         hasMatch ? 'good' : 'bad',
       );
@@ -274,7 +276,7 @@ export class Interaction {
     const sku = getSku(top);
 
     if (!input.isMouseDown(0)) {
-      hud.show(`Hold left mouse — put ${sku.name} in overstock`, 'info');
+      hud.show(`${this.holdCta} — put ${sku.name} in overstock`, 'info');
       this.resetHold();
       return;
     }
@@ -429,13 +431,51 @@ export class Interaction {
     if (!selected) return;
 
     if (carry.isFull) {
-      hud.show('Hands full — hold left mouse to place', 'bad');
+      hud.show(`Hands full — ${this.holdCta.toLowerCase()} to place`, 'bad');
       return;
     }
 
     const sku = getSku(selected.skuId);
-    const hint = contents.length > 1 ? ' · scroll for other products' : '';
-    hud.show(`E — take ${sku.brand} ${sku.name} (${selected.count} left)${hint}`, 'info');
+    const hint =
+      contents.length > 1
+        ? this.touch
+          ? ' · tap a chip for another'
+          : ' · scroll for other products'
+        : '';
+    hud.show(
+      `${this.takeCta} — take ${sku.brand} ${sku.name} (${selected.count} left)${hint}`,
+      'info',
+    );
+  }
+
+  /** True when prompts should name touch buttons rather than keys. */
+  private get touch(): boolean {
+    return this.deps.touch;
+  }
+
+  /** How a prompt names the button that commits a placement. */
+  private get holdCta(): string {
+    return this.touch ? 'Hold Place' : 'Hold left mouse';
+  }
+
+  /** How a prompt names the button that takes stock. */
+  private get takeCta(): string {
+    return this.touch ? 'Tap Take' : 'E';
+  }
+
+  /** Which cage product is selected. The touch chips read this. */
+  get selected(): number {
+    return this.selectedIndex;
+  }
+
+  /**
+   * Selects a cage product by index. The touch strip uses this; the wheel still
+   * cycles. `update` clamps the index against the cage's contents, so an index
+   * left over from a previous run cannot select nothing.
+   */
+  selectCageProduct(index: number): void {
+    if (!Number.isFinite(index)) return;
+    this.selectedIndex = Math.max(0, Math.floor(index));
   }
 
   /**

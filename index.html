@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
     <meta name="description" content="Restock the shelves before your shift ends." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Shelf Life</title>
@@ -62,12 +65,25 @@
     <div id="prompt-bar" class="hidden"><i id="prompt-fill"></i></div>
   </div>
 
+  <!-- Touch controls. Hidden until a coarse pointer (or ?touch=1) starts them. -->
+  <div id="touch" class="hidden">
+    <div id="touch-look"></div>
+    <div id="touch-stick"><i id="touch-nub"></i></div>
+    <div id="touch-products" role="group" aria-label="Cage products"></div>
+    <div id="touch-buttons">
+      <button id="touch-take" type="button">Take</button>
+      <button id="touch-place" type="button">Place</button>
+    </div>
+    <div id="touch-rotate"><p>Turn the phone sideways</p></div>
+  </div>
+
   <!-- Shown whenever the pointer is not locked. Doubles as the loading state. -->
       <div id="lock-hint" role="button" tabindex="0">
         <h1>Shelf Life</h1>
         <p class="sub">Night shift &middot; Aisle 1</p>
-        <p class="cta">Click to take control</p>
-        <dl class="controls">
+        <p class="cta desktop-only">Click to take control</p>
+        <p class="cta touch-only">Tap to start</p>
+        <dl class="controls desktop-only">
           <div><dt>WASD</dt><dd>Walk</dd></div>
           <div><dt>Shift</dt><dd>Hurry</dd></div>
           <div><dt>Space</dt><dd>Hop</dd></div>
@@ -75,6 +91,13 @@
           <div><dt>Hold LMB</dt><dd>Place &middot; overstock</dd></div>
           <div><dt>Mouse</dt><dd>Look</dd></div>
           <div><dt>P</dt><dd>Debug camera</dd></div>
+        </dl>
+        <dl class="controls touch-only">
+          <div><dt>Left thumb</dt><dd>Walk &middot; push to the edge to hurry</dd></div>
+          <div><dt>Right thumb</dt><dd>Look</dd></div>
+          <div><dt>Take</dt><dd>Take stock</dd></div>
+          <div><dt>Place</dt><dd>Hold to place &middot; overstock</dd></div>
+          <div><dt>Chips</dt><dd>Tap a product to change stock</dd></div>
         </dl>
         <p id="loading" class="status">Building the shop&hellip;</p>
       </div>

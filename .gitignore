@@ -5,6 +5,7 @@ dist-ssr/
 
 # Output of `npm run verify`
 verify-shot.png
+verify-touch.png
 
 # Editor / OS
 .DS_Store

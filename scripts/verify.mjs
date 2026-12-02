@@ -547,6 +547,18 @@ check(
   `${products.unique} products across ${products.slots} slots`,
 );
 
+const labels = JSON.parse(
+  await evaluate(`JSON.stringify({
+    slots: window.__shelfLife.game.world.planogram.slots.length,
+    labelled: window.__shelfLife.game.world.shelfLabels.labelledCount,
+  })`),
+);
+check(
+  'every slot has a shelf label',
+  labels.labelled === labels.slots,
+  `${labels.labelled} labels for ${labels.slots} slots`,
+);
+
 console.log(results.map((r) => r.line).join('\n'));
 console.log('\nScreenshot written to verify-shot.png');
 

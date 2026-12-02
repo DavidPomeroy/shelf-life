@@ -11,11 +11,19 @@ import {
 import { getSku } from '../data/skus';
 import type { SlotPlacement } from './StockPreview';
 
-/** Atlas grid: 12 x 16 = 192 cells, one per slot. */
-const COLS = 12;
+/**
+ * Atlas grid, one cell per slot: 16 x 16 = 256 cells.
+ *
+ * The shop has 248 slots, so 12 x 16 was six short and the last 56 slots simply
+ * had no sticker. The grid now covers the current shop with headroom, and
+ * `CELL_W` came down from 384 to 288 so the texture stays 4608 x 720 -- a
+ * 288 px cell is still about one texel per screen pixel at reading distance.
+ */
+const COLS = 16;
 const ROWS = 16;
-const CELL_W = 384;
+const CELL_W = 288;
 const CELL_H = 45;
+const CELL_COUNT = COLS * ROWS;
 
 /** Physical sticker size in metres. 8.5:1, matching a cell's aspect. */
 const LABEL_W = 0.6;
@@ -26,11 +34,11 @@ const LIFT = 0.012;
 /**
  * Text labels for the shelf edges.
  *
- * Shape and colour cannot identify 192 products; the name on the strip is what
- * makes "where does this go?" answerable. Each slot gets a sticker at the start
- * of its shelf-edge band showing the brand and product.
+ * Shape and colour cannot identify a shop's worth of products; the name on the
+ * strip is what makes "where does this go?" answerable. Each slot gets a sticker
+ * at the start of its shelf-edge band showing the brand and product.
  *
- * All 192 stickers are drawn into one canvas atlas and merged into a single
+ * All the stickers are drawn into one canvas atlas and merged into a single
  * BufferGeometry, so the whole shop costs one draw call and one texture. The
  * stickers are deliberately narrower than their band: a band is 28:1 and text
  * mapped across that width would be stretched beyond reading.
@@ -38,11 +46,22 @@ const LIFT = 0.012;
 export class ShelfLabels {
   readonly group = new Group();
 
+  /** How many slots actually got a sticker. The rest had nowhere to go. */
+  readonly labelledCount: number;
+
   private readonly texture: CanvasTexture;
   private readonly geometry: BufferGeometry;
   private readonly material: MeshStandardMaterial;
 
   constructor(placements: readonly SlotPlacement[], anisotropy = 1) {
+    if (placements.length > CELL_COUNT) {
+      console.warn(
+        `[shelf-labels] ${placements.length} slots but only ${CELL_COUNT} atlas cells: ` +
+          `${placements.length - CELL_COUNT} slots will be unlabelled. Raise COLS/ROWS.`,
+      );
+    }
+    this.labelledCount = Math.min(placements.length, CELL_COUNT);
+
     const canvas = document.createElement('canvas');
     canvas.width = COLS * CELL_W;
     canvas.height = ROWS * CELL_H;
@@ -77,7 +96,7 @@ export class ShelfLabels {
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
     placements.forEach(({ slot }, index) => {
-      if (index >= COLS * ROWS) return;
+      if (index >= CELL_COUNT) return;
 
       const col = index % COLS;
       const row = Math.floor(index / COLS);
@@ -131,7 +150,7 @@ function colourCss(hex: number): string {
  * read from the east.
  */
 function buildGeometry(placements: readonly SlotPlacement[]): BufferGeometry {
-  const count = Math.min(placements.length, COLS * ROWS);
+  const count = Math.min(placements.length, CELL_COUNT);
 
   const positions = new Float32Array(count * 4 * 3);
   const uvs = new Float32Array(count * 4 * 2);

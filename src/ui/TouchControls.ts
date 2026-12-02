@@ -65,6 +65,7 @@ export class TouchControls {
   private readonly takeButton: HTMLElement | null;
   private readonly placeButton: HTMLElement | null;
   private readonly jumpButton: HTMLElement | null;
+  private readonly pickButton: HTMLElement | null;
   private readonly lookSlider: HTMLInputElement | null;
   private readonly strip: HTMLElement | null;
   private readonly disposers: Array<() => void> = [];
@@ -95,6 +96,7 @@ export class TouchControls {
     this.takeButton = root.querySelector<HTMLElement>('#touch-take');
     this.placeButton = root.querySelector<HTMLElement>('#touch-place');
     this.jumpButton = root.querySelector<HTMLElement>('#touch-jump');
+    this.pickButton = root.querySelector<HTMLElement>('#touch-pick');
     this.lookSlider = root.querySelector<HTMLInputElement>('#touch-look-speed');
     this.strip = root.querySelector<HTMLElement>('#touch-products');
 
@@ -111,6 +113,13 @@ export class TouchControls {
       this.listen(this.jumpButton, 'pointerup', this.onJumpUp);
       this.listen(this.jumpButton, 'pointercancel', this.onJumpUp);
       this.listen(this.jumpButton, 'pointerleave', this.onJumpUp);
+    }
+
+    if (this.pickButton) {
+      this.listen(this.pickButton, 'pointerdown', this.onPickDown);
+      this.listen(this.pickButton, 'pointerup', this.onPickUp);
+      this.listen(this.pickButton, 'pointercancel', this.onPickUp);
+      this.listen(this.pickButton, 'pointerleave', this.onPickUp);
     }
 
     if (this.lookArea) {
@@ -321,6 +330,18 @@ export class TouchControls {
     this.deps.input.setVirtualKey('Space', false);
   };
 
+  private readonly onPickDown = (event: PointerEvent): void => {
+    event.preventDefault();
+    this.pickButton?.classList.add('active');
+    // Held, like Place: lifting a pack costs the same kind of time.
+    this.deps.input.setVirtualKey('KeyF', true);
+  };
+
+  private readonly onPickUp = (): void => {
+    this.pickButton?.classList.remove('active');
+    this.deps.input.setVirtualKey('KeyF', false);
+  };
+
   private readonly onLookSpeedInput = (): void => {
     const value = Number(this.lookSlider?.value);
     if (!Number.isFinite(value) || value <= 0) return;
@@ -377,10 +398,12 @@ export class TouchControls {
     this.deps.input.setTouchAxis(0, 0);
     this.deps.input.setVirtualButton(0, false);
     this.deps.input.setVirtualKey('KeyE', false);
+    this.deps.input.setVirtualKey('KeyF', false);
     this.deps.input.setVirtualKey('Space', false);
     this.takeButton?.classList.remove('active');
     this.placeButton?.classList.remove('active');
     this.jumpButton?.classList.remove('active');
+    this.pickButton?.classList.remove('active');
   }
 
   // --- Product strip -------------------------------------------------------

@@ -28,8 +28,12 @@ const REACH = 2.8;
 const CAGE_REACH = 2.2;
 /** Seconds of holding the place button to commit. This *is* the game's cost. */
 const PLACE_TIME = 0.5;
+/** Seconds of holding pick to lift a pack back off the shelf. */
+const PICK_TIME = 0.6;
 /** Stand-in for a slot id when the aimed target is the overstock cage. */
 const OVERSTOCK_HOLD_ID = '@overstock';
+/** Hold-id prefix, so a pick on one slot cannot bank progress on another. */
+const PICK_HOLD_ID = '@pick';
 
 const UP = new Vector3(0, 1, 0);
 
@@ -142,6 +146,13 @@ export class Interaction {
     // Aiming at a shelf or the overstock cage wins over the cage prompt: if you
     // are looking at something, that is what you are trying to do.
     if (target?.kind === 'slot') {
+      // Holding pick overrides placing: you are reaching for a pack, not for a
+      // gap between packs.
+      if (input.isDown('KeyF')) {
+        this.updatePick(target, dt, hud);
+        return;
+      }
+
       this.updatePlacement(target, dt, hud);
       return;
     }
@@ -175,7 +186,7 @@ export class Interaction {
     const hasMatch = carry.skus.includes(slot.skuId);
 
     if (facing < 0) {
-      hud.show(`${wanted.name} — shelf full`, 'bad');
+      hud.show(`${wanted.name} — shelf full · hold ${this.pickCta} to pick one up`, 'info');
       this.clearPreview();
       this.resetHold();
       return;
@@ -240,6 +251,7 @@ export class Interaction {
     }
 
     slot.taken[facingIndex] = true;
+    slot.contents[facingIndex] = placedSku;
     slot.filled += 1;
     world.stockPreview.hideFacing(slot.id, facingIndex);
 
@@ -281,6 +293,95 @@ export class Interaction {
     const bay = this.deps.world.planogram.bayById.get(slot.bayId);
     if (!bay) return false;
     return bay.slots.every((entry) => entry.filled >= entry.capacity);
+  }
+
+  /**
+   * Reaching for a pack that is already on the shelf.
+   *
+   * Held like placing, and for the same reason: the loop's only real cost is
+   * time. This is how a mistake gets fixed without a facing being held hostage
+   * for the rest of the shift, and how a pack gets moved after a re-think.
+   */
+  private updatePick(
+    target: { picker: SlotPicker; point: Vector3 },
+    dt: number,
+    hud: PromptHud,
+  ): void {
+    const { carry } = this.deps;
+    const { slot, anchor } = target.picker;
+
+    const facing = this.nearestFilledFacing(slot, anchor, target.point);
+    const skuId = facing >= 0 ? slot.contents[facing] : null;
+    if (!skuId) {
+      hud.show('Nothing here to pick up', 'info');
+      this.clearPreview();
+      this.resetHold();
+      return;
+    }
+
+    if (carry.isFull) {
+      hud.show('Hands full — put one down first', 'bad');
+      this.clearPreview();
+      this.resetHold();
+      return;
+    }
+
+    this.clearPreview();
+
+    // Progress is per slot: sliding to another slot starts the pull again.
+    const holdId = `${PICK_HOLD_ID}:${slot.id}`;
+    if (this.holdTargetId !== holdId) {
+      this.holdTargetId = holdId;
+      this.holdProgress = 0;
+    }
+    this.holdProgress += dt / PICK_TIME;
+
+    const sku = getSku(skuId);
+    if (this.holdProgress >= 1) {
+      this.commitPick(slot, facing, skuId);
+      return;
+    }
+
+    hud.show(`Hold ${this.pickCta} — pick up ${sku.name}`, 'info', this.holdProgress);
+  }
+
+  private commitPick(slot: PlanogramSlot, facingIndex: number, skuId: SkuId): void {
+    const { carry, world, scoring, hud } = this.deps;
+
+    if (!carry.add(skuId)) {
+      this.resetHold();
+      return;
+    }
+
+    // Record the completions before the shelf changes: both are about to end.
+    const wasFull = slot.filled >= slot.capacity;
+    const bay = world.planogram.bayById.get(slot.bayId);
+    const bayWasFull =
+      bay !== undefined && bay.slots.every((entry) => entry.filled >= entry.capacity);
+
+    slot.contents[facingIndex] = null;
+    slot.taken[facingIndex] = false;
+    slot.filled = Math.max(0, slot.filled - 1);
+
+    world.shelfStock.removePack(skuId);
+    world.stockPreview.showFacing(slot.id, facingIndex);
+
+    // The pack's points go back with it, and so do the completions it was part
+    // of: a pick and a re-place must be worth nothing, and a fixed mistake must
+    // stop counting against accuracy.
+    scoring.undoPlace(slot.skuId, skuId);
+    if (wasFull) scoring.slotIncomplete();
+    if (bayWasFull) scoring.bayIncomplete();
+
+    this.deps.audio.playTakeStock();
+    this.resetHold();
+
+    hud.show(`Picked up ${getSku(skuId).name}`, 'info');
+  }
+
+  /** How a prompt names the button that lifts a pack back off the shelf. */
+  private get pickCta(): string {
+    return this.touch ? 'Pick' : 'F';
   }
 
   /** Standing at the overstock cage with something to put down. */
@@ -502,6 +603,20 @@ export class Interaction {
   }
 
   /**
+   * Which facing the crosshair is nearest to, as a slot index.
+   *
+   * Inverting `facingOffset`: along = (i - (capacity-1)/2) * pitch.
+   */
+  private idealFacing(slot: PlanogramSlot, anchor: SlotAnchor, point: Vector3): number {
+    const pitch = anchor.bayWidth / slot.capacity;
+    const run = new Vector3(1, 0, 0).applyQuaternion(
+      new Quaternion().setFromAxisAngle(UP, anchor.yaw),
+    );
+    const along = point.clone().sub(anchor.position).dot(run);
+    return Math.round(along / pitch + (slot.capacity - 1) / 2);
+  }
+
+  /**
    * Which empty facing is closest to where the player is pointing.
    *
    * Without this the product would always land at one end of a two-metre run,
@@ -509,19 +624,33 @@ export class Interaction {
    * the slot has no room left.
    */
   private nearestEmptyFacing(slot: PlanogramSlot, anchor: SlotAnchor, point: Vector3): number {
-    const pitch = anchor.bayWidth / slot.capacity;
-    const run = new Vector3(1, 0, 0).applyQuaternion(
-      new Quaternion().setFromAxisAngle(UP, anchor.yaw),
-    );
-    const along = point.clone().sub(anchor.position).dot(run);
-
-    // Invert `facingOffset`: along = (i - (capacity-1)/2) * pitch.
-    const ideal = Math.round(along / pitch + (slot.capacity - 1) / 2);
+    const ideal = this.idealFacing(slot, anchor, point);
 
     let best = -1;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let index = 0; index < slot.capacity; index += 1) {
       if (slot.taken[index] === true) continue;
+      const distance = Math.abs(index - ideal);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = index;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Which occupied facing is closest to the crosshair. The mirror of
+   * `nearestEmptyFacing`: you pick up the pack you are looking at, not the last
+   * one the slot happened to take.
+   */
+  private nearestFilledFacing(slot: PlanogramSlot, anchor: SlotAnchor, point: Vector3): number {
+    const ideal = this.idealFacing(slot, anchor, point);
+
+    let best = -1;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < slot.capacity; index += 1) {
+      if (!slot.contents[index]) continue;
       const distance = Math.abs(index - ideal);
       if (distance < bestDistance) {
         bestDistance = distance;

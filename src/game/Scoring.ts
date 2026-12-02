@@ -84,6 +84,32 @@ export class Scoring {
     this.overstockCount += 1;
   }
 
+  /**
+   * Reverses one placement, because the pack came back off the shelf.
+   *
+   * Undoing rather than merely not rewarding is what stops a pick-and-replace
+   * from farming points, and it means a mistake you fix stops counting against
+   * your accuracy — the shelf, not your history, is what gets graded.
+   */
+  undoPlace(expectedSkuId: SkuId, pickedSkuId: SkuId): void {
+    if (expectedSkuId === pickedSkuId) {
+      this.correctCount = Math.max(0, this.correctCount - 1);
+      return;
+    }
+
+    this.wrongCount = Math.max(0, this.wrongCount - 1);
+  }
+
+  /** A slot stopped being full, so its bonus goes back with the pack. */
+  slotIncomplete(): void {
+    this.slotCount = Math.max(0, this.slotCount - 1);
+  }
+
+  /** A bay stopped being full, for the same reason. */
+  bayIncomplete(): void {
+    this.bayCount = Math.max(0, this.bayCount - 1);
+  }
+
   /** Every facing of a slot is now full. Returns the bonus. */
   slotComplete(): number {
     this.slotCount += 1;

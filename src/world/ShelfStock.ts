@@ -32,11 +32,17 @@ const UP = new Vector3(0, 1, 0);
 export class ShelfStock {
   readonly group = new Group();
 
-  private readonly meshes = new Map<PackShape, { mesh: InstancedMesh; cursor: number }>();
+  private readonly meshes = new Map<
+    PackShape,
+    { mesh: InstancedMesh; cursor: number; skus: SkuId[] }
+  >();
   private readonly anchors = new Map<string, SlotAnchor>();
   private readonly geometries: BufferGeometry[] = [];
   private readonly materials: MeshStandardMaterial[] = [];
   private readonly colour = new Color();
+  /** Scratch for the swap-remove in `removePack`. */
+  private readonly swapMatrix = new Matrix4();
+  private readonly swapColour = new Color();
 
   constructor(placements: readonly SlotPlacement[]) {
     for (const placement of placements) {
@@ -70,7 +76,7 @@ export class ShelfStock {
 
       this.geometries.push(geometry);
       this.materials.push(material);
-      this.meshes.set(shape, { mesh, cursor: 0 });
+      this.meshes.set(shape, { mesh, cursor: 0, skus: [] });
       this.group.add(mesh);
     }
   }
@@ -103,8 +109,42 @@ export class ShelfStock {
     entry.mesh.instanceMatrix.needsUpdate = true;
     if (entry.mesh.instanceColor) entry.mesh.instanceColor.needsUpdate = true;
 
+    entry.skus[entry.cursor] = skuId;
     entry.cursor += 1;
     entry.mesh.count = entry.cursor;
+
+    return true;
+  }
+
+  /**
+   * Takes one pack of a product back off the shelf.
+   *
+   * Instances are pooled per shape, so the last instance is moved into the hole
+   * the removal leaves. Order does not matter: instances are static and nothing
+   * indexes them afterwards.
+   */
+  removePack(skuId: SkuId): boolean {
+    const sku = getSku(skuId);
+    const entry = this.meshes.get(sku.shape);
+    if (!entry) return false;
+
+    const index = entry.skus.lastIndexOf(skuId);
+    if (index < 0) return false;
+
+    const last = entry.cursor - 1;
+    if (index !== last) {
+      entry.mesh.getMatrixAt(last, this.swapMatrix);
+      entry.mesh.setMatrixAt(index, this.swapMatrix);
+      entry.mesh.getColorAt(last, this.swapColour);
+      entry.mesh.setColorAt(index, this.swapColour);
+      entry.skus[index] = entry.skus[last] ?? skuId;
+    }
+
+    entry.skus.pop();
+    entry.cursor = last;
+    entry.mesh.count = last;
+    entry.mesh.instanceMatrix.needsUpdate = true;
+    if (entry.mesh.instanceColor) entry.mesh.instanceColor.needsUpdate = true;
 
     return true;
   }

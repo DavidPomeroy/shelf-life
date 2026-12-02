@@ -43,6 +43,8 @@ const CATEGORY_BAND: Record<CategoryId, number> = {
 interface FacingRef {
   readonly mesh: InstancedMesh;
   readonly index: number;
+  /** The placement matrix, so a picked pack can put its ghost back. */
+  readonly matrix: Matrix4;
 }
 
 /**
@@ -86,6 +88,17 @@ export class StockPreview {
     const ref = this.facings.get(`${slotId}:${facingIndex}`);
     if (!ref) return;
     ref.mesh.setMatrixAt(ref.index, this.hiddenMatrix);
+    ref.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Puts a ghost back, because a pack came off that facing. The original matrix
+   * was kept at build time; nothing has to be recomputed.
+   */
+  showFacing(slotId: string, facingIndex: number): void {
+    const ref = this.facings.get(`${slotId}:${facingIndex}`);
+    if (!ref) return;
+    ref.mesh.setMatrixAt(ref.index, ref.matrix);
     ref.mesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -141,20 +154,23 @@ export class StockPreview {
         scale.set(sku.dims[0], sku.dims[1], sku.dims[2]);
 
         for (let facing = 0; facing < slot.capacity; facing += 1) {
-          this.facings.set(`${slot.id}:${facing}`, { mesh, index });
+          // The placement matrix is kept even for occupied facings: a picked
+          // pack puts its ghost back without recomputing anything.
+          const along = facingOffset(anchor, slot.capacity, facing);
+          position.copy(anchor.position).addScaledVector(runDirection, along);
+          position.y = anchor.position.y + sku.dims[1] / 2;
+          matrix.compose(position, quaternion, scale);
+
+          this.facings.set(`${slot.id}:${facing}`, {
+            mesh,
+            index,
+            matrix: matrix.clone(),
+          });
+
           // Colours are per instance, so every instance needs one even when its
           // matrix is collapsed to nothing.
           mesh.setColorAt(index, colour.setHex(sku.colour));
-
-          if (slot.taken[facing] === true) {
-            mesh.setMatrixAt(index, this.hiddenMatrix);
-          } else {
-            const along = facingOffset(anchor, slot.capacity, facing);
-            position.copy(anchor.position).addScaledVector(runDirection, along);
-            position.y = anchor.position.y + sku.dims[1] / 2;
-            matrix.compose(position, quaternion, scale);
-            mesh.setMatrixAt(index, matrix);
-          }
+          mesh.setMatrixAt(index, slot.taken[facing] === true ? this.hiddenMatrix : matrix);
           index += 1;
         }
       }

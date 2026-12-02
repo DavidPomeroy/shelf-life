@@ -520,8 +520,10 @@ body[data-touch='true'] .desktop-only {
   height: 104px;
 }
 
-/* Hop sits at the back of the row: used rarely, but it must not be a reach. */
-#touch-jump {
+/* Hop and Pick sit at the back of the row: used rarely, but they must not be a
+   reach. */
+#touch-jump,
+#touch-pick {
   width: 64px;
   height: 64px;
   margin-bottom: 14px;

@@ -46,6 +46,7 @@ npm run dev        # http://localhost:5173
 | Wheel / `1`–`9` | Change which product you take from the cage |
 | Hold left mouse | Place the held product on the aimed slot |
 | Hold left mouse (at the overstock cage) | Put the held product into overstock |
+| Hold `F` | Pick the aimed pack back off the shelf |
 | Mouse | Look (click the canvas to capture the pointer, `Esc` to release) |
 | `P` | Toggle the debug orbit camera |
 | `H` | Hide/show the debug panel and frame readout |
@@ -67,6 +68,7 @@ unlocks audio on iOS.
 | Right thumb, anywhere in the right 58% | Look |
 | `Take` | Take the selected product from the cage |
 | Hold `Place` | Place the held product &middot; overstock |
+| Hold `Pick` | Lift the aimed pack back off the shelf |
 | Hold `Place` while looking at the cage | Drag it — the other thumb still looks |
 | `Hop` | A small jump |
 | Product chips | Pick which product to take; the badge is the stock left |
@@ -239,7 +241,12 @@ These were chosen up front and the code assumes them:
 - **Hands hold two.** This is the rule that makes trips back to the cage matter.
 - **Placing is a held action (0.5 s), not a click.** Time is the only real cost
   in this game, so filling a slot has to cost time in the world rather than
-  time spent clicking.
+  time spent clicking. Picking a pack back up is the same shape at 0.6 s.
+- **Picking reverses the placement.** The pack you aimed at comes back, its
+  facing reopens, and the points and completions it earned go back with it, so a
+  pick-and-replace is worth nothing and a mistake you fix stops counting against
+  accuracy. The shelf, not your history, is what gets graded. It takes the
+  *aimed* facing, mirroring how placing picks the nearest empty one.
 - **Facings are tracked individually**, and you fill the empty facing nearest
   your aim. Filling sequentially from one end of a 2 m bay meant the product
   landed up to a metre from the crosshair, which reads as a bug.
@@ -293,14 +300,16 @@ These were chosen up front and the code assumes them:
 - Scoring: `Scoring.ts` — `POINTS_CORRECT`, `POINTS_WRONG`, `POINTS_SLOT`,
   `POINTS_BAY`, `POINTS_RUN`, `POINTS_PERFECT_RUN`, and the weights in
   `gradeShift`.
-- Shelf labels: `ShelfLabels.ts` — `CELL_W`/`CELL_H` and `LABEL_W`/`LABEL_H`
-  trade atlas memory against how far away the text stays readable.
+- Shelf labels: `ShelfLabels.ts` — `COLS`/`ROWS` (how many slots the atlas can
+  label) and `FULL_CELL`, plus `LITE_CELL` in `core/quality.ts` (how much detail a
+  cell gets). Both trade atlas memory against readability.
 - Shop shape: `World.ts` — `GONDOLA_X`, `GONDOLA_LENGTH`, `BAYS_PER_UNIT`, and
   `SHOP` in `core/constants.ts`.
 - Which products go where: `World.ts` — `SHOP_SEED`. Change it for a different
   shop; the same seed always produces the same planogram.
 - How faint the ghost packs are: `StockPreview.ts` — `GHOST_OPACITY`.
 - How hard the core verb is: `Interaction.ts` — `REACH`, `CAGE_REACH`,
+  `PLACE_TIME`, `PICK_TIME`.
   `PLACE_TIME`. `PLACE_TIME` is the single most important number in the game:
   it is what a placement costs.
 - Hand feel: `Carry.ts` — `VIEW_SCALE`, `HAND_POSITIONS`, `EQUIP_TIME`.
@@ -333,10 +342,6 @@ labels and the other side looked perfect. Check both faces of an aisle.
 
 ## Known gaps
 
-- **A misplaced pack cannot be taken back off the shelf.** It sits there for the
-  rest of the shift, holding a facing hostage — and now it also costs you the
-  bay bonus and the perfect-run bonus, which makes the missing pick-up verb the
-  most obvious next piece of work.
 - The cage is towed, not pushed. Because it follows you, walking back to it is
   free — which weakens the two-item carry limit that the design leans on.
   Making the cage a body you push and leave behind is M5, and it is what will

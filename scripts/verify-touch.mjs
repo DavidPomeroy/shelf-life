@@ -390,6 +390,22 @@ if (placeSlot) {
     afterPlace.carried.length === beforePlace.carried.length - 1,
     `${beforePlace.carried.length} -> ${afterPlace.carried.length}`,
   );
+
+  // --- Pick ---------------------------------------------------------------
+  // Hold Pick on the slot that was just stocked and take the pack back. The
+  // view is unchanged, so the crosshair is still on that slot.
+  const beforePick = await readState();
+  const pickButton = await centreOf('#touch-pick');
+  const releasePick = await drag(pickButton, pickButton, { steps: 1, holdMs: 700 });
+  await releasePick();
+  const afterPick = await readState();
+
+  check(
+    'holding Pick takes a pack back into the hand',
+    afterPick.shop.filled === beforePick.shop.filled - 1 &&
+      afterPick.carried.length === beforePick.carried.length + 1,
+    `filled ${beforePick.shop.filled} -> ${afterPick.shop.filled}, hands ${beforePick.carried.length} -> ${afterPick.carried.length}`,
+  );
 } else {
   check('a held product has a home in the shop', false, 'no matching slot');
 }

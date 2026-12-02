@@ -313,6 +313,40 @@ const holdMouse = async (ms) => {
   await new Promise((r) => setTimeout(r, 260));
 };
 
+/**
+ * Holds the place button until `predicate` is true, then releases it.
+ *
+ * A fixed hold commits twice if the renderer stalls: the 0.5s placement timer is
+ * spent by frames, not by wall clock, so a long frame can bank a second commit.
+ * Waiting for the effect keeps every "one hold, one pack" assertion honest.
+ */
+const holdMouseUntil = async (predicate, label, timeoutMs = 5000) => {
+  await evaluate("document.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))");
+  try {
+    return await until(predicate, label, timeoutMs);
+  } finally {
+    await evaluate("document.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }))");
+    await new Promise((r) => setTimeout(r, 240));
+  }
+};
+
+/**
+ * Holds a key until `predicate` is true, then releases it.
+ *
+ * Holding for a fixed number of milliseconds assumes a frame rate: a 0.6s hold
+ * only commits if the renderer produced enough frames to spend it. This waits
+ * for the effect instead, and always releases the key.
+ */
+const holdKeyUntil = async (code, predicate, label, timeoutMs = 5000) => {
+  await keyEvent('keydown', code);
+  try {
+    return await until(predicate, label, timeoutMs);
+  } finally {
+    await keyEvent('keyup', code);
+    await new Promise((r) => setTimeout(r, 220));
+  }
+};
+
 // Make sure we are pressed up against the shelving, so nearby slots are in reach.
 await keyEvent('keydown', 'KeyA');
 await until((s) => s.player.x < -1.1, 'contact with the shelving again');
@@ -388,8 +422,10 @@ if (matchSlot) {
 
   await aimAt(matchSlot);
   const beforePlace = await readState();
-  await holdMouse(900);
-  const afterPlace = await readState();
+  const afterPlace = await holdMouseUntil(
+    (s) => s.shop.filled > beforePlace.shop.filled,
+    'the pack to go on the shelf',
+  );
   check(
     'holding place stocks the slot',
     afterPlace.shop.filled === beforePlace.shop.filled + 1,
@@ -417,8 +453,10 @@ if (matchSlot) {
 
     await aimAt(matchSlot);
     const beforeWrong = await readState();
-    await holdMouse(900);
-    const afterWrong = await readState();
+    const afterWrong = await holdMouseUntil(
+      (s) => s.shop.filled > beforeWrong.shop.filled,
+      'the wrong pack to be shelved',
+    );
 
     check(
       'the wrong product is allowed onto the shelf',
@@ -436,6 +474,58 @@ if (matchSlot) {
       `${beforeWrong.score.wrong} -> ${afterWrong.score.wrong} wrong`,
     );
 
+    // Picking a wrong pack back off the shelf undoes the mistake: the facing
+    // reopens and the point comes back. This is what the pick-up verb is *for*.
+    // A slot holding nothing but the wrong pack keeps the assertion exact.
+    const spareSlot = slots.find(
+      (slot) =>
+        slot.id !== matchSlot.id &&
+        slot.skuId !== otherSku &&
+        cageSkus.includes(slot.skuId) &&
+        slot.capacity >= 2,
+    );
+
+    if (spareSlot) {
+      // A known hand state, so the take and the pick are about one pack each.
+      await evaluate(`(() => {
+        const carry = window.__shelfLife.game.carry;
+        while (!carry.isEmpty) carry.takeTop();
+      })()`);
+
+      await evaluate(`window.__shelfLife.game.debugStandAtSlot(${JSON.stringify(spareSlot.id)})`);
+      await new Promise((r) => setTimeout(r, 500));
+      await aimAt(spareSlot);
+
+      // Take the wrong product and put it where it does not belong.
+      await evaluate(
+        `window.__shelfLife.game.debugSelectCageProduct(${cageSkus.indexOf(otherSku)})`,
+      );
+      await pressKey('KeyE');
+      await until((s) => s.carried.includes(otherSku), 'the wrong product in hand');
+      await aimAt(spareSlot);
+      const beforeMisplace = await readState();
+      await holdMouseUntil(
+        (s) => s.shop.filled > beforeMisplace.shop.filled,
+        'the wrong pack to be shelved',
+      );
+
+      await aimAt(spareSlot);
+      const beforeFix = await readState();
+      const afterFix = await holdKeyUntil(
+        'KeyF',
+        (s) => s.score.wrong < beforeFix.score.wrong,
+        'the wrong pack to come back off the shelf',
+      );
+
+      check(
+        'picking a wrong pack undoes the mistake',
+        afterFix.score.wrong === beforeFix.score.wrong - 1 &&
+          afterFix.score.score === beforeFix.score.score + 1 &&
+          afterFix.shop.filled === beforeFix.shop.filled - 1,
+        `${beforeFix.score.wrong} -> ${afterFix.score.wrong} wrong, score ${beforeFix.score.score} -> ${afterFix.score.score}`,
+      );
+    }
+
     // --- Overstock (M4) ---------------------------------------------------
     // Fill both hands, then put one into the cage by the door.
     await pressKey('KeyE');
@@ -444,8 +534,10 @@ if (matchSlot) {
 
     await evaluate("window.__shelfLife.game.teleport('overstock')");
     await new Promise((r) => setTimeout(r, 700));
-    await holdMouse(900);
-    const afterDeposit = await readState();
+    const afterDeposit = await holdMouseUntil(
+      (s) => s.overstock > beforeDeposit.overstock,
+      'the pack to go into overstock',
+    );
 
     check(
       'the overstock cage takes surplus stock',
@@ -521,6 +613,12 @@ const shot = await send('Page.captureScreenshot', { format: 'png' });
 writeFileSync('verify-shot.png', Buffer.from(shot.data, 'base64'));
 
 // --- Completions (M6) -------------------------------------------------------
+// Start from a known hand state: earlier sections can leave packs in hand, and
+// the fill loop needs room to take.
+await evaluate(`(() => {
+  const carry = window.__shelfLife.game.carry;
+  while (!carry.isEmpty) carry.takeTop();
+})()`);
 // Fill one slot's every facing with its own product: the last pack must pay the
 // per-pack point plus exactly one slot bonus. The smallest slot the cage can
 // serve keeps this to a handful of round trips.
@@ -546,7 +644,11 @@ if (fillSlot) {
     await pressKey('KeyE');
     await until((s) => s.carried.includes(fillSlot.skuId), 'the slot product in hand');
     await aimAt(fillSlot);
-    await holdMouse(700);
+    const filledBefore = (await readState()).shop.filled;
+    await holdMouseUntil(
+      (s) => s.shop.filled > filledBefore,
+      `pack ${placed + 1} of ${remaining} to go on the shelf`,
+    );
   }
 
   const afterFill = await readState();
@@ -563,6 +665,36 @@ if (fillSlot) {
 } else {
   check('a slot in the run can be filled', false, 'no cage slot found');
 }
+
+// --- Pick-up (M6) -----------------------------------------------------------
+// Lift the pack back off the shelf: it returns to the hand, the facing opens up
+// again, and the points it earned go back with it -- a pick and a re-place must
+// be worth nothing, or the shelf becomes a point machine.
+await aimAt(fillSlot);
+const beforePick = await readState();
+const afterPick = await holdKeyUntil(
+  'KeyF',
+  (s) => s.carried.length > beforePick.carried.length,
+  'the pack to come off the shelf',
+);
+
+check(
+  'picking lifts a pack back into the hand',
+  afterPick.carried.length === beforePick.carried.length + 1,
+  `${beforePick.carried.length} -> ${afterPick.carried.length} in hand`,
+);
+check(
+  'the facing opens up again',
+  afterPick.shop.filled === beforePick.shop.filled - 1,
+  `${beforePick.shop.filled} -> ${afterPick.shop.filled} filled`,
+);
+check(
+  'a pick takes its points back',
+  afterPick.score.score === beforePick.score.score - 3 &&
+    afterPick.score.correct === beforePick.score.correct - 1 &&
+    afterPick.score.slotsCompleted === beforePick.score.slotsCompleted - 1,
+  `score ${beforePick.score.score} -> ${afterPick.score.score}, ${beforePick.score.slotsCompleted} -> ${afterPick.score.slotsCompleted} slots`,
+);
 
 // --- Run clear (M6) ---------------------------------------------------------
 // Empty the cage the way a finished run does: the game must pay the run bonus

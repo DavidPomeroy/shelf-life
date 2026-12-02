@@ -43,6 +43,11 @@ export interface PlanogramSlot {
    * the player stocks the shelf where they aim rather than always from an end.
    */
   readonly taken: boolean[];
+  /**
+   * What each facing actually holds, right or wrong. `taken` says a facing is
+   * occupied; this says by what, which is what a pick-up has to hand back.
+   */
+  readonly contents: Array<SkuId | null>;
   /** Convenience count, kept in step with `taken`. */
   filled: number;
 }
@@ -172,6 +177,7 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
             skuId: sku.id,
             capacity,
             taken: new Array<boolean>(capacity).fill(false),
+            contents: new Array<SkuId | null>(capacity).fill(null),
             filled: 0,
           };
 

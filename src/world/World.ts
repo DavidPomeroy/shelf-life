@@ -13,7 +13,6 @@ import {
 import {
   generatePlanogram,
   makeSlotId,
-  totalCapacity,
   type Planogram,
   type PlanogramSlot,
   type ShopLayout,
@@ -57,7 +56,8 @@ const BAYS_PER_UNIT = 6;
 const SHOP_SIDES: readonly SlotSide[] = [-1, 1];
 
 /** Change this to get a different shop. Fixed for now; will come from a URL. */
-const SHOP_SEED = 20261128;
+/** One seed for the shop, so every level opens the same shelves in the same order. */
+export const SHOP_SEED = 20261128;
 
 /** Renderer settings the composition root hands down; see `core/quality.ts`. */
 export interface WorldOptions {
@@ -65,6 +65,18 @@ export interface WorldOptions {
   readonly shadowMapSize?: number;
   /** One cell of the shelf-label atlas, in pixels. */
   readonly labelCell?: { readonly width: number; readonly height: number };
+  /**
+   * The planogram to stock. The composition root generates it, because the run
+   * plan and the level are worked out from it *before* the world exists — and
+   * because a run has to point at the same slot objects the shelf will fill.
+   */
+  readonly planogram?: Planogram;
+  /**
+   * How many faces of the shop carry stock. Past this the shelving stands bare,
+   * which is how a level gates the shop without moving a wall or hiding an
+   * aisle: an unopened face reads as "delivery pending". Defaults to all of it.
+   */
+  readonly faces?: number;
 }
 
 /**
@@ -82,6 +94,13 @@ export class World {
   readonly overstock: Overstock;
   readonly slotPickers: readonly SlotPicker[];
 
+  /** Faces of the shop that carry stock; see `WorldOptions.faces`. */
+  readonly faces: number;
+  /** Every slot the player can aim at: the stock-carrying faces only. */
+  readonly stockedSlots: readonly PlanogramSlot[];
+  /** How many bays carry stock, i.e. how much of the shop this level opens. */
+  readonly stockedBays: number;
+
   /** Where the player starts, in world space, and the yaw they face. */
   readonly spawn = new Vector3(0, 1, 7.8);
   readonly spawnYaw = 0;
@@ -91,6 +110,10 @@ export class World {
     private readonly anisotropy: number,
     private readonly options: WorldOptions = {},
   ) {
+    // Set before anything is stocked: `buildStock` reads it to decide how much
+    // of the shop gets products on it.
+    this.faces = Math.max(1, Math.floor(options.faces ?? Number.MAX_SAFE_INTEGER));
+
     this.materials = createShopMaterials(anisotropy, [
       SHOP.width / FLOOR_TILE_SIZE,
       SHOP.depth / FLOOR_TILE_SIZE,
@@ -117,6 +140,8 @@ export class World {
     this.shelfStock = stock.stock;
     this.shelfLabels = stock.labels;
     this.slotPickers = stock.pickers;
+    this.stockedSlots = stock.slots;
+    this.stockedBays = new Set(stock.slots.map((slot) => slot.bayId)).size;
     this.scene.add(this.stockPreview.group, this.shelfStock.group, this.shelfLabels.group);
   }
 
@@ -127,10 +152,13 @@ export class World {
 
   /** Facings the shop can hold, and how many are already on the shelf. */
   get fillSummary(): { facings: number; filled: number } {
-    return {
-      facings: totalCapacity(this.planogram),
-      filled: this.planogram.slots.reduce((sum, slot) => sum + slot.filled, 0),
-    };
+    let facings = 0;
+    let filled = 0;
+    for (const slot of this.stockedSlots) {
+      facings += slot.capacity;
+      filled += slot.filled;
+    }
+    return { facings, filled };
   }
 
   private buildLighting(shadowMapSize: number): void {
@@ -261,16 +289,11 @@ export class World {
     stock: ShelfStock;
     labels: ShelfLabels;
     pickers: SlotPicker[];
+    slots: PlanogramSlot[];
   } {
-    const layout: ShopLayout = {
-      unitCount: this.shelfUnits.length,
-      baysPerUnit: BAYS_PER_UNIT,
-      bayWidth: GONDOLA_LENGTH / BAYS_PER_UNIT,
-      levelCount: GONDOLA_LEVELS.length,
-      sides: SHOP_SIDES,
-    };
+    const layout = shopLayout(this.shelfUnits.length);
 
-    const planogram = generatePlanogram(SHOP_SEED, layout);
+    const planogram = this.options.planogram ?? generatePlanogram(SHOP_SEED, layout);
 
     const anchors = new Map<string, SlotAnchor>();
     this.shelfUnits.forEach((unit, unitIndex) => {
@@ -299,14 +322,37 @@ export class World {
       console.warn(`[world] ${missingAnchors} planogram slots have no shelf anchor`);
     }
 
+    // A level only opens part of the shop. The rest keeps its shelving and gets
+    // nothing else — no packs, no ghosts, no labels and no aim targets — so an
+    // unopened face cannot be worked, and reads as "delivery pending" rather
+    // than as work you cannot reach.
+    const stocked = placements.filter(({ slot }) => slot.faceIndex < this.faces);
+
     return {
       planogram,
-      preview: new StockPreview(placements),
-      stock: new ShelfStock(placements),
-      labels: new ShelfLabels(placements, this.anisotropy, this.options.labelCell),
-      pickers: buildSlotPickers(placements),
+      preview: new StockPreview(stocked),
+      stock: new ShelfStock(stocked),
+      labels: new ShelfLabels(stocked, this.anisotropy, this.options.labelCell),
+      pickers: buildSlotPickers(stocked),
+      slots: stocked.map(({ slot }) => slot),
     };
   }
+}
+
+/**
+ * The shop's dimensions as a planogram layout.
+ *
+ * Shared so the run plan, the level list and the world are generated from the
+ * same numbers: a run has to point at the slots the shelf will actually fill.
+ */
+export function shopLayout(unitCount = GONDOLA_X.length): ShopLayout {
+  return {
+    unitCount,
+    baysPerUnit: BAYS_PER_UNIT,
+    bayWidth: GONDOLA_LENGTH / BAYS_PER_UNIT,
+    levelCount: GONDOLA_LEVELS.length,
+    sides: SHOP_SIDES,
+  };
 }
 
 /**

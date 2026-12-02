@@ -34,6 +34,13 @@ export interface PlanogramSlot {
   readonly bayIndex: number;
   readonly side: SlotSide;
   readonly levelIndex: number;
+  /**
+   * Which face of the shop this slot is on, counted the way the generator walks
+   * them: `unitIndex * sides.length + sideIndex`. Levels use it to say how much
+   * of the shop has to carry stock, so it belongs on the data rather than being
+   * re-derived in three places.
+   */
+  readonly faceIndex: number;
   readonly categoryId: CategoryId;
   readonly skuId: SkuId;
   /** How many facings of the product fit in the slot. */
@@ -57,6 +64,8 @@ export interface PlanogramBay {
   readonly label: string;
   readonly unitIndex: number;
   readonly bayIndex: number;
+  /** Which face of the shop the bay is on. See `PlanogramSlot.faceIndex`. */
+  readonly faceIndex: number;
   /** Which face of the gondola this bay is on. */
   readonly side: SlotSide;
   readonly categoryId: CategoryId;
@@ -173,6 +182,7 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
             bayIndex,
             side,
             levelIndex,
+            faceIndex,
             categoryId,
             skuId: sku.id,
             capacity,
@@ -191,6 +201,7 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
           label: bayId,
           unitIndex,
           bayIndex,
+          faceIndex,
           side,
           categoryId,
           categoryName: categoryName(categoryId),

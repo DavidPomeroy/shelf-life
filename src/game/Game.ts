@@ -19,6 +19,7 @@ import { Player } from '../entities/Player';
 import { Carry } from './Carry';
 import { Interaction } from './Interaction';
 import { planRuns, type Run } from './Runs';
+import { levelFor, LEVEL_KEY, planLevels, pinnedLevel, type Level } from './Progression';
 import type { SkuId } from '../data/skus';
 import { Clock } from '../ui/Clock';
 import { PromptHud, type RunView } from '../ui/PromptHud';
@@ -28,32 +29,15 @@ import { Scoring } from './Scoring';
 import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
 import { applyRoomEnvironment } from '../world/environment';
-import { World } from '../world/World';
+import { SHOP_SEED, shopLayout, World } from '../world/World';
+import { generatePlanogram } from './Planogram';
 import { Audio } from '../core/audio';
 
-/** Shift number persistence key. Survives page reloads so the ramp is real. */
-const SHIFT_KEY = 'shelf-life-shift';
-
-/** Base length of shift 1, in seconds of real time. */
-const SHIFT_SECONDS_BASE = 180;
-
-/** Seconds shaved off the shift each subsequent shift. Floor at 90s. */
-const SHIFT_TIME_DECREMENT = 15;
-
-/** Bays of shelf one cage serves on shift 1. About a shift's worth of work. */
-const BAYS_PER_RUN_BASE = 3;
-
-/** Every this many shifts a run grows by a bay: same clock, more shelf. */
-const SHIFTS_PER_EXTRA_BAY = 2;
-
-/** Ceiling on run size, so a late shift stays walkable rather than a marathon. */
-const BAYS_PER_RUN_MAX = 6;
+/** Bays of shelf one cage serves: one run, and one level. */
+const BAYS_PER_RUN = 3;
 
 /** Spare packs per run. No facing wants them, so they go to overstock. */
 const RUN_SPARES = 3;
-
-/** Runs a shift asks for. Clearing them is the goal; the clock is the stop. */
-const RUNS_TARGET = 2;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -116,15 +100,15 @@ export class Game {
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
 
-  /** Which shift this is, persisted in localStorage for the difficulty ramp. */
-  private readonly shiftNumber: number;
-  /** Length of this shift, scaled by shift number. */
+  /** The aisle this session opens: stored progress, or `?level=N`. */
+  private readonly level: Level;
+  /** How many levels the shop has in total. */
+  private readonly levelCount: number;
+  /** Length of this shift, derived from the level's cage loads. */
   private readonly shiftSeconds: number;
-  /** Bays of shelf per run, scaled by shift number. */
-  private readonly baysPerRun: number;
   /** Every run in the shop, in the order the cages arrive. */
   private readonly runs: readonly Run[];
-  /** Runs this shift asks for: the objective, not the stop. */
+  /** Runs this shift asks for: the level's cage loads. */
   private readonly runsTarget: number;
   /** Which run the cage currently holds. */
   private runIndex = 0;
@@ -180,23 +164,28 @@ export class Game {
 
     this.physics = new Physics();
     const anisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), 8);
+    // Which level is this, and how much of the shop does it open? The shop is
+    // planned here rather than inside `World`, because the level decides how
+    // much of it carries stock, and because a run has to point at the same slot
+    // objects the shelf will fill.
+    const planogram = generatePlanogram(SHOP_SEED, shopLayout());
+    const levels = planLevels(
+      planRuns(planogram, { baysPerRun: BAYS_PER_RUN, surplus: RUN_SPARES }),
+    );
+    const stored = Number(localStorage.getItem(LEVEL_KEY)) || 1;
+    this.level = levelFor(levels, pinnedLevel(window.location.search), stored);
+    this.levelCount = levels.length;
+    this.runs = this.level.runs;
+    this.runsTarget = this.level.runs.length;
+    this.shiftSeconds = this.level.seconds;
+
     this.world = new World(this.physics, anisotropy, {
       shadowMapSize: this.quality.shadowMapSize,
       labelCell: this.quality.labelCell,
+      planogram,
+      faces: this.level.faces,
     });
     applyRoomEnvironment(this.renderer, this.world.scene);
-
-    // Which shift is this? Persisted so the difficulty ramp is real across
-    // page reloads. Each new game bumps the stored counter for next time.
-    const stored = Number(localStorage.getItem(SHIFT_KEY)) || 1;
-    this.shiftNumber = stored;
-    localStorage.setItem(SHIFT_KEY, String(stored + 1));
-    this.shiftSeconds = Math.max(90, SHIFT_SECONDS_BASE - (stored - 1) * SHIFT_TIME_DECREMENT);
-    this.baysPerRun = Math.min(
-      BAYS_PER_RUN_MAX,
-      BAYS_PER_RUN_BASE + Math.floor((stored - 1) / SHIFTS_PER_EXTRA_BAY),
-    );
-    this.runsTarget = RUNS_TARGET;
 
     this.player = new Player(this.physics, this.world.spawn, this.world.spawnYaw);
     this.cage = new RollCage(this.physics, this.world.materials);
@@ -212,12 +201,8 @@ export class Game {
     viewKey.position.set(0.4, 0.8, 1);
     this.viewScene.add(viewKey);
 
-    this.runs = planRuns(this.world.planogram, {
-      baysPerRun: this.baysPerRun,
-      surplus: RUN_SPARES,
-    });
-    // The cage arrives already loaded with the first run, so the first thing the
-    // player can see is the work rather than an empty cart.
+    // The cage arrives already loaded with the level's first run, so the first
+    // thing the player can see is the work rather than an empty cart.
     this.cageContents = new CageContents(this.cage.group, this.runs[0]?.load ?? []);
     this.carry = new Carry(this.viewScene, 2);
     this.hud = new PromptHud();
@@ -249,8 +234,8 @@ export class Game {
       onTeleport: (target) => this.teleport(target),
       planogram: {
         seed: this.world.planogram.seed,
-        bays: this.world.planogram.bays.length,
-        slots: this.world.planogram.slots.length,
+        bays: this.world.stockedBays,
+        slots: this.world.stockedSlots.length,
         facings: this.world.fillSummary.facings,
       },
     });
@@ -349,6 +334,13 @@ export class Game {
       runsTarget: number;
     };
     shop: { bays: number; slots: number; facings: number; filled: number };
+    level: {
+      index: number;
+      total: number;
+      label: string;
+      faces: number;
+      seconds: number;
+    };
     shift: {
       started: boolean;
       ended: boolean;
@@ -389,6 +381,13 @@ export class Game {
       packsPlaced: this.scoring.packsPlaced,
       grade: gradeShift(this.shiftReport()),
       overstock: this.world.overstock.total,
+      level: {
+        index: this.level.index,
+        total: this.levelCount,
+        label: this.level.label,
+        faces: this.level.faces,
+        seconds: this.shiftSeconds,
+      },
       run: {
         index: this.runIndex,
         label: view?.label ?? '',
@@ -401,8 +400,8 @@ export class Game {
         runsTarget: this.runsTarget,
       },
       shop: {
-        bays: this.world.planogram.bays.length,
-        slots: this.world.planogram.slots.length,
+        bays: this.world.stockedBays,
+        slots: this.world.stockedSlots.length,
         facings: summary.facings,
         filled: summary.filled,
       },
@@ -800,7 +799,11 @@ export class Game {
     results.classList.remove('hidden');
     scoreValue.textContent = String(summary.score);
 
-    const parts = [`Shift ${this.shiftNumber}`, `${summary.correct} right`, `${summary.wrong} wrong`];
+    const parts = [
+      `Level ${this.level.index} of ${this.levelCount}`,
+      `${summary.correct} right`,
+      `${summary.wrong} wrong`,
+    ];
     if (summary.overstocked > 0) parts.push(`${summary.overstocked} overstock`);
     scoreDetail.textContent = parts.join(' · ');
 
@@ -834,7 +837,7 @@ export class Game {
    * beyond the grade. It is per shift: shift 4 is a different game to shift 1.
    */
   private rememberBest(score: number): { score: number; improved: boolean } {
-    const key = `shelf-life-best-${this.shiftNumber}`;
+    const key = `shelf-life-best-${this.level.index}`;
     let best = 0;
     try {
       best = Number(localStorage.getItem(key)) || 0;

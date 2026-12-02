@@ -23,6 +23,11 @@ export interface Run {
   readonly index: number;
   /** Human label, e.g. "A · West · Bays 1-3". */
   readonly label: string;
+  /** Which gondola, and which face of it, this run walks. */
+  readonly unitIndex: number;
+  readonly side: SlotSide;
+  /** The shop-wide face number: what a level counts to know what to stock. */
+  readonly faceIndex: number;
   /** Every slot the run serves, in planogram order. */
   readonly slots: readonly PlanogramSlot[];
   /** Bay ids in the run, so a bay can be checked for completion. */
@@ -97,6 +102,9 @@ function makeRun(index: number, bays: readonly PlanogramBay[], surplus: number):
   return {
     index,
     label: labelFor(bays),
+    unitIndex: bays[0]?.unitIndex ?? 0,
+    side: bays[0]?.side ?? 1,
+    faceIndex: bays[0]?.faceIndex ?? 0,
     slots,
     bays: bays.map((bay) => bay.id),
     load,

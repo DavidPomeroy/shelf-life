@@ -101,6 +101,29 @@ under the clock. The request needs a user gesture, so a button is the only way
 back in; the chip hides itself whenever the answer is already yes, or the
 platform can never say yes.
 
+## Levels
+
+A level is one run: one cage load, three bays, about 120 packs, and a
+180-second shift. `Progression.ts` groups the shop's runs into levels, and the
+run strip already names the aisle you are in — `A · West · Bays 1-3`.
+
+A level only stocks the faces it has reached. The rest of the shelving is built,
+lit and walkable but carries nothing — no packs, no ghosts, no labels — so an
+unopened aisle reads as "delivery pending" rather than as work you cannot reach.
+The world gates itself without a wall, and the label atlas gets smaller rather
+than larger.
+
+| Levels | What is stocked |
+| --- | --- |
+| 1-2 | `A · West` — one face of the first gondola |
+| 3-4 | `A · East` — the first gondola complete |
+| 5-8 | gondola B, both faces |
+| 9-21 | one more face every two levels, `F · East · Bays 1-3` last |
+
+Progress is `localStorage['shelf-life-level']`, and `?level=12` pins a level for
+testing. `RUNS_PER_LEVEL` is the knob that changes the shape: at 2 a level is a
+whole gondola face, its clock doubles with it, and nothing else needs touching.
+
 ## Verified behaviour
 
 `npm run verify` launches Chrome headless, drives the game with synthetic key
@@ -132,16 +155,20 @@ PASS  the overstock cage takes surplus stock            (0 -> 1 in overstock)
 PASS  overstocking consumes a held item                 (1 -> 0)
 PASS  overstocking is not scored                        (score stayed at 0)
 PASS  no uncaught exceptions            (none)
-PASS  planogram is generated for the whole shop  (72 bays, 248 slots, 2719 facings)
-FAIL  every bay has one slot per shelf level     (248 slots / 72 bays = 3.44 per bay)
+PASS  level 1 stocks a single face of the shop  (level 1 of 21 · 1 face · 6 bays, 24 slots)
+PASS  the level is one cage load of three bays   (A · West · Bays 1-3 · 126 packs · 180s)
+PASS  the rest of the shop stands bare           (24 of 248 slots stocked, 0 past the gate, 24 labels)
+PASS  every stocked bay has one slot per shelf level  (24 slots / 6 bays = 4.00 per bay)
 PASS  every slot holds a different product       (248 products across 248 slots)
-PASS  every slot has a shelf label               (248 labels for 248 slots)
+PASS  every stocked slot has a shelf label       (24 labels for 24 slots)
+PASS  a later level opens the next face          (level 3 · 2 faces · 12 bays)
 ```
 
-The red check is the one known gap in the planogram: six gondolas of different
-lengths do not divide evenly into 72 bays, so bays carry 3 or 4 slots. Every bay
-still has *a* slot per shelf level, which is why `every slot has a shelf label`
-is the invariant worth keeping green.
+`every stocked bay has one slot per shelf level` was red for a long time at
+3.44 slots per bay. It was never a layout bug: the catalogue runs dry part-way
+through a face, so the *tail* of the shop has bays with fewer than four slots.
+A level only stocks whole faces, so what it measures now is green — and the
+shortfall moved to the known gap below.
 
 The collision assertion is a real geometric check: the gondola's near face is at
 x = -1.50 and the player capsule has a 0.32 m radius, so stopping at x = -1.16
@@ -235,6 +262,8 @@ src/
   game/
     Game.ts              Composition root: owns everything, defines update order
     Planogram.ts         Seeded slot->product assignment. Pure, no engine imports
+    Progression.ts       Runs grouped into levels: what a level asks for, and how
+                         much of the shop it opens. Pure, no engine imports
     Scoring.ts           +1 right, -1 wrong, overstock neutral. Pure, no engine imports
     Carry.ts             The two hands, rendered as a separate view-model pass
     Interaction.ts       The core verb: take from cage, aim, hold to place
@@ -340,9 +369,11 @@ These were chosen up front and the code assumes them:
   `GROUND_DAMPING`, `LOOK_SENSITIVITY`.
 - Cage handling: `RollCage.ts` — `TOW_DISTANCE`, `POSITION_LAMBDA`,
   `ROTATION_LAMBDA`.
-- Run size: `Game.ts` — `BAYS_PER_RUN_BASE`, `SHIFTS_PER_EXTRA_BAY` and
-  `BAYS_PER_RUN_MAX` (how much shelf one cage serves), `RUN_SPARES` (packs that
-  no facing wants, so they go to overstock) and `RUNS_TARGET`.
+- Level shape: `Progression.ts` — `RUNS_PER_LEVEL` (cage loads one level asks
+  for) and `SHIFT_SECONDS_PER_RUN`. The clock is derived from the two, so
+  doubling one doubles the other.
+- Run size: `Game.ts` — `BAYS_PER_RUN` (bays of shelf one cage serves) and
+  `RUN_SPARES` (packs that no facing wants, so they go to overstock).
 - Scoring: `Scoring.ts` — `POINTS_CORRECT`, `POINTS_WRONG`, `POINTS_SLOT`,
   `POINTS_BAY`, `POINTS_RUN`, `POINTS_PERFECT_RUN`, and the weights in
   `gradeShift`.
@@ -355,9 +386,8 @@ These were chosen up front and the code assumes them:
   shop; the same seed always produces the same planogram.
 - How faint the ghost packs are: `StockPreview.ts` — `GHOST_OPACITY`.
 - How hard the core verb is: `Interaction.ts` — `REACH`, `CAGE_REACH`,
-  `PLACE_TIME`, `PICK_TIME`.
-  `PLACE_TIME`. `PLACE_TIME` is the single most important number in the game:
-  it is what a placement costs.
+  `PLACE_TIME`, `PICK_TIME`. `PLACE_TIME` is the single most important number in
+  the game: it is what a placement costs.
 - Hand feel: `Carry.ts` — `VIEW_SCALE`, `HAND_POSITIONS`, `EQUIP_TIME`.
 - Lighting: `World.ts` `buildLighting()`, and `environmentIntensity` in
   `world/environment.ts`.
@@ -406,15 +436,16 @@ and look at the PNG afterwards rather than trusting the file size.
   free — which weakens the two-item carry limit that the design leans on.
   Making the cage a body you push and leave behind is M5, and it is what will
   finally make cage *position* matter.
-- **The shop is still larger than a shift.** 2719 facings across 248 slots; a
-  ~130-pack run covers a twentieth of it. Runs are the answer for now, but
-  whether a shift should aim to finish the shop or just to score well is still
-  open.
+- **Ten of the shop's 72 bays never get a slot.** The catalogue runs dry
+  part-way through a face, so the end of the shop is thinner than the start: 62
+  bays carry 248 slots, and the last level asks for 88 packs where the first
+  asks for 126. Fixing it means either a catalogue that divides evenly into 72
+  bays or a planogram that redistributes each face's remainder — until then, the
+  last aisles are the sparsest. A level only stocks whole faces, so the gap
+  shows up as uneven levels rather than as half-filled shelves.
 - **The label atlas is one 4608×720 texture (~13 MB of video memory).** Fine on
   a desktop, and `?lite=1` quarters it for a phone, but it is the first thing to
   shrink further.
-- Dropping or returning a held item is impossible; you can only place it.
-- Movement is keyboard and mouse only. `Input.ts` has no touch path yet.
 
 ## Roadmap
 

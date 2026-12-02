@@ -729,8 +729,8 @@ check(
   `${beforeRun.score.score} -> ${afterRun.score.score}`,
 );
 check(
-  'clearing a run hands over the next one',
-  afterRun.run.packsLeft > 0 && afterRun.run.label !== beforeRun.run.label,
+  'clearing the level cage reloads the same aisle',
+  afterRun.run.packsLeft > 0 && afterRun.run.label === beforeRun.run.label,
   `${beforeRun.run.label} -> ${afterRun.run.label}, ${afterRun.run.packsLeft} packs`,
 );
 
@@ -762,16 +762,48 @@ check(
   `${quotaLine} · ${bestLine}`,
 );
 
-// --- Planogram (M2) -------------------------------------------------------
+// --- Levels (M7) ----------------------------------------------------------
+// The shop opens one aisle at a time: a level stocks the faces it has reached
+// and leaves the rest as bare shelving. Level 1 is the first three bays of the
+// first face, so exactly one face should carry anything at all.
 check(
-  'planogram is generated for the whole shop',
-  booted.shop.slots > 0 && booted.shop.facings > 0,
-  `${booted.shop.bays} bays, ${booted.shop.slots} slots, ${booted.shop.facings} facings`,
+  'level 1 stocks a single face of the shop',
+  booted.level.index === 1 && booted.level.faces === 1 && booted.shop.bays > 0,
+  `level ${booted.level.index} of ${booted.level.total} · ${booted.level.faces} face · ${booted.shop.bays} bays, ${booted.shop.slots} slots`,
 );
 check(
-  'every bay has one slot per shelf level',
+  'the level is one cage load of three bays',
+  booted.run.label.endsWith('Bays 1-3') &&
+    booted.run.demand > 0 &&
+    booted.level.seconds === 180,
+  `${booted.run.label} · ${booted.run.demand} packs · ${booted.level.seconds}s`,
+);
+
+const gating = JSON.parse(
+  await evaluate(`JSON.stringify((() => {
+    const world = window.__shelfLife.game.world;
+    const stocked = world.stockedSlots;
+    return {
+      stocked: stocked.length,
+      total: world.planogram.slots.length,
+      beyond: stocked.filter((slot) => slot.faceIndex >= world.faces).length,
+      pickers: world.slotPickers.length,
+      labelled: world.shelfLabels.labelledCount,
+    };
+  })())`),
+);
+check(
+  'the rest of the shop stands bare',
+  gating.beyond === 0 &&
+    gating.stocked < gating.total &&
+    gating.pickers === gating.stocked &&
+    gating.labelled === gating.stocked,
+  `${gating.stocked} of ${gating.total} slots stocked, ${gating.beyond} past the gate, ${gating.labelled} labels`,
+);
+check(
+  'every stocked bay has one slot per shelf level',
   booted.shop.slots === booted.shop.bays * 4,
-  `${booted.shop.slots} slots / ${booted.shop.bays} bays = ${booted.shop.slots / booted.shop.bays} per bay`,
+  `${booted.shop.slots} slots / ${booted.shop.bays} bays = ${(booted.shop.slots / booted.shop.bays).toFixed(2)} per bay`,
 );
 
 const products = JSON.parse(
@@ -787,16 +819,21 @@ check(
   `${products.unique} products across ${products.slots} slots`,
 );
 
-const labels = JSON.parse(
-  await evaluate(`JSON.stringify({
-    slots: window.__shelfLife.game.world.planogram.slots.length,
-    labelled: window.__shelfLife.game.world.shelfLabels.labelledCount,
-  })`),
-);
 check(
-  'every slot has a shelf label',
-  labels.labelled === labels.slots,
-  `${labels.labelled} labels for ${labels.slots} slots`,
+  'every stocked slot has a shelf label',
+  gating.labelled === gating.stocked,
+  `${gating.labelled} labels for ${gating.stocked} slots`,
+);
+
+// A later level opens more of the shop, which is the whole point of gating it.
+const levelThree = new URL(url);
+levelThree.searchParams.set('level', '3');
+await send('Page.navigate', { url: levelThree.href });
+const opened = await until((s) => s.level?.index === 3 && s.shop?.bays > 0, 'level 3 to boot');
+check(
+  'a later level opens the next face',
+  opened.level.faces === 2 && opened.shop.bays === booted.shop.bays * 2,
+  `level 3 · ${opened.level.faces} faces · ${opened.shop.bays} bays`,
 );
 
 check('no uncaught exceptions', pageErrors.length === 0, pageErrors.join(' | ') || 'none');

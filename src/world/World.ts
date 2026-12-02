@@ -49,8 +49,8 @@ const GONDOLA_WIDTH = 1.2;
 const GONDOLA_HEIGHT = 2.05;
 /** Y heights of the four shelf decks on each face. */
 const GONDOLA_LEVELS = [0.34, 0.82, 1.3, 1.78];
-/** X positions of the four gondolas. Gaps between them are 3 m aisles. */
-const GONDOLA_X = [-6.3, -2.1, 2.1, 6.3];
+/** X positions of the six gondolas. Gaps between them are 3 m aisles. */
+const GONDOLA_X = [-9.45, -6.3, -2.1, 2.1, 6.3, 9.45];
 /** Each gondola is split into bays this many times along its length. */
 const BAYS_PER_UNIT = 6;
 

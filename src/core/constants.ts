@@ -14,7 +14,7 @@ export const GRAVITY_Y = -20;
 
 /** Shop footprint in metres. The origin sits at the middle of the floor. */
 export const SHOP = {
-  width: 18,
+  width: 26,
   depth: 20,
   wallHeight: 3.35,
   wallThickness: 0.3,

@@ -52,6 +52,8 @@ export interface PlanogramBay {
   readonly label: string;
   readonly unitIndex: number;
   readonly bayIndex: number;
+  /** Which face of the gondola this bay is on. */
+  readonly side: SlotSide;
   readonly categoryId: CategoryId;
   readonly categoryName: string;
   readonly slots: readonly PlanogramSlot[];
@@ -62,6 +64,8 @@ export interface Planogram {
   readonly bays: readonly PlanogramBay[];
   readonly slots: readonly PlanogramSlot[];
   readonly byId: ReadonlyMap<string, PlanogramSlot>;
+  /** Bays by id, so completion checks do not walk the whole shop. */
+  readonly bayById: ReadonlyMap<string, PlanogramBay>;
 }
 
 /** Stable identifier for a slot, used as a map key and in save data. */
@@ -103,6 +107,7 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
   const bays: PlanogramBay[] = [];
   const slots: PlanogramSlot[] = [];
   const byId = new Map<string, PlanogramSlot>();
+  const bayById = new Map<string, PlanogramBay>();
 
   const slotsPerFace = layout.baysPerUnit * layout.levelCount;
   const faceCount = layout.unitCount * layout.sides.length;
@@ -175,20 +180,23 @@ export function generatePlanogram(seed: number, layout: ShopLayout): Planogram {
           byId.set(slot.id, slot);
         }
 
-        bays.push({
+        const bay: PlanogramBay = {
           id: bayId,
           label: bayId,
           unitIndex,
           bayIndex,
+          side,
           categoryId,
           categoryName: categoryName(categoryId),
           slots: baySlots,
-        });
+        };
+        bays.push(bay);
+        bayById.set(bayId, bay);
       }
     }
   }
 
-  return { seed, bays, slots, byId };
+  return { seed, bays, slots, byId, bayById };
 }
 
 /** Total facings the shop can hold. Used for the end-of-shift percentage. */

@@ -134,7 +134,7 @@
       <!-- End-of-shift results screen. Shown when the clock runs out. -->
       <div id="results" class="hidden" role="dialog" aria-modal="true" aria-label="Shift results">
         <div class="results-panel">
-          <h2>Shift over</h2>
+          <h2 id="results-heading">Shift over</h2>
           <p id="results-time" class="results-time">6:00 AM</p>
           <div id="results-score">
             <span id="results-score-value">0</span>
@@ -145,8 +145,9 @@
             <span id="results-grade-detail"></span>
           </div>
           <p id="results-quota" class="results-line">0 packs &middot; 0 slots &middot; 0 bays</p>
+          <p id="results-next" class="results-line"></p>
           <p id="results-best" class="results-line">Best 0</p>
-          <button id="results-restart">Start new shift</button>
+          <button id="results-restart">Try again</button>
         </div>
       </div>
     </div>

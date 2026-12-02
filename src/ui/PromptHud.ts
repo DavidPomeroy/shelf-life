@@ -9,6 +9,9 @@ export type PromptTone = 'info' | 'good' | 'bad';
  */
 export interface RunView {
   readonly label: string;
+  /** Which level this is, and how many there are, so the strip can say "L4/21". */
+  readonly level: number;
+  readonly levelCount: number;
   readonly packsLeft: number;
   readonly slotsFull: number;
   readonly slotsTotal: number;
@@ -112,13 +115,13 @@ export class PromptHud {
       return;
     }
 
-    const signature = `${run.label}|${run.packsLeft}|${run.slotsFull}|${run.slotsTotal}`;
+    const signature = `${run.level}|${run.label}|${run.packsLeft}|${run.slotsFull}|${run.slotsTotal}`;
     if (signature === this.lastRunSignature) return;
     this.lastRunSignature = signature;
 
     this.run.classList.remove('hidden');
     this.run.dataset.state = run.slotsFull >= run.slotsTotal ? 'full' : 'stocking';
-    this.runTitle.textContent = run.label;
+    this.runTitle.textContent = `L${run.level}/${run.levelCount} · ${run.label}`;
     this.runPacks.textContent =
       run.packsLeft === 0 ? 'cage empty' : `${run.packsLeft} pack${run.packsLeft === 1 ? '' : 's'}`;
     this.runSlots.textContent = `${run.slotsFull}/${run.slotsTotal} slots`;

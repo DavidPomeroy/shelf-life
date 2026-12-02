@@ -120,48 +120,85 @@ than larger.
 | 5-8 | gondola B, both faces |
 | 9-21 | one more face every two levels, `F · East · Bays 1-3` last |
 
+Empty the cage and the aisle is **won**: every facing it served is full and the
+spares are in overstock, so "the cage is empty" and "this shelf is stocked" are
+the same event. The results screen leads with `Aisle complete`, names what is
+next, and its button (`Next aisle`) reloads onto it. Running out of time is the
+other ending — `Shift over`, `Try again`, same aisle, grade and all.
+
+The win is recorded the moment the cage empties rather than when the button is
+pressed, so the reload lands on the next aisle and closing the tab mid-results
+costs nothing. The last level records level 1 instead, which starts the shop
+over: the ladder has an end without dead-ending.
+
 Progress is `localStorage['shelf-life-level']`, and `?level=12` pins a level for
 testing. `RUNS_PER_LEVEL` is the knob that changes the shape: at 2 a level is a
-whole gondola face, its clock doubles with it, and nothing else needs touching.
+whole gondola face, its clock doubles with it, and nothing else needs touching —
+`npm run verify` is written against the level shape, so it stays green either way.
 
 ## Verified behaviour
 
 `npm run verify` launches Chrome headless, drives the game with synthetic key
 events, and asserts against the running simulation rather than the DOM. It
 requires the **dev** server (`window.__shelfLife` is stripped from production
-builds). Current output:
+builds). Current output, 55 checks:
 
 ```
-PASS  spawns and settles on the floor   (y=0.917)
-PASS  W walks forward                   (z=0.26)
-PASS  stays grounded while walking      (grounded=true)
-PASS  shelving is solid                 (stopped at x=-1.16, shelf face at -1.50)
+PASS  spawns and settles on the floor  (y=0.889)
+PASS  the shift clock waits for the player to take control  (started=false, 180s -> 180s)
+PASS  the shift starts when the player takes control
+PASS  shift has about 3 minutes remaining at start  (180s)
+PASS  shift timer is counting down  (180s -> 179s)
+PASS  shift progress is advancing  (0.000 -> 0.004)
+PASS  losing control pauses the shift clock  (179.3s -> 179.3s)
+PASS  W walks forward  (z=0.30)
+PASS  stays grounded while walking  (grounded=true)
+PASS  shelving is solid  (stopped at x=-1.16, shelf face at -1.50)
 PASS  player is not clamped inside the shelf  (x=-1.16)
-PASS  Space jumps                       (y=1.518)
-PASS  lands back at standing height     (y=0.89)
-PASS  P switches to the debug camera    (orbit)
-PASS  P switches back to first person   (first-person)
-PASS  the cage carries stock for one of the shop slots  (spaghetti-500g for slot 0:0:-1:0)
-PASS  E takes the selected product from the cage        (spaghetti-500g)
-PASS  taking decrements the cage                        (200 -> 199)
-PASS  a tap does not place the product                  (0 -> 0)
-PASS  holding place stocks the slot                     (0 -> 1)
-PASS  placing consumes one held item                    (1 -> 0)
-PASS  a correct placement scores a point                (score 0 -> 1)
-PASS  the wrong product is allowed onto the shelf       (longgrain-3kg on spaghetti-500g's slot, 1 -> 2)
-PASS  an incorrect placement costs a point              (score 1 -> 0)
-PASS  the mistake is counted as wrong                   (0 -> 1 wrong)
-PASS  the overstock cage takes surplus stock            (0 -> 1 in overstock)
-PASS  overstocking consumes a held item                 (1 -> 0)
-PASS  overstocking is not scored                        (score stayed at 0)
-PASS  no uncaught exceptions            (none)
+PASS  Space jumps  (y=1.48)
+PASS  lands back at standing height  (y=0.89)
+PASS  P switches to the debug camera  (orbit)
+PASS  P switches back to first person  (first-person)
+PASS  the cage carries stock for one of the shop slots  (cheese-250g for slot 0:0:-1:0)
+PASS  E takes the selected product from the cage  (cheese-250g)
+PASS  taking decrements the cage  (129 -> 128)
+PASS  a tap does not place the product  (0 -> 0)
+PASS  holding place stocks the slot  (0 -> 1)
+PASS  placing consumes one held item  (1 -> 0)
+PASS  a correct placement scores a point  (score 0 -> 1)
+PASS  the wrong product is allowed onto the shelf  (oatbiscuits-150g on cheese-250g's slot, filled 1 -> 2)
+PASS  an incorrect placement costs a point  (score 1 -> 0)
+PASS  the mistake is counted as wrong  (0 -> 1 wrong)
+PASS  picking a wrong pack undoes the mistake  (2 -> 1 wrong, score -1 -> 0)
+PASS  the overstock cage takes surplus stock  (0 -> 1 in overstock)
+PASS  overstocking consumes a held item  (2 -> 1)
+PASS  overstocking is not scored  (score stayed at 0)
+PASS  the audio engine has an output
+PASS  a correct placement cue is audible  (peak 0.122)
+PASS  a wrong placement cue is audible  (peak 0.089)
+PASS  the shift-end fanfare is audible  (peak 0.090)
+PASS  taking stock is audible  (1 cue(s), peak 0.177)
+PASS  filling a slot pays one slot bonus  (0 -> 1 slots)
+PASS  the slot bonus sits on top of the packs  (0 -> 10 for 8 packs + slot)
+PASS  picking lifts a pack back into the hand  (0 -> 1 in hand)
+PASS  the facing opens up again  (10 -> 9 filled)
+PASS  a pick takes its points back  (score 10 -> 7, correct 9 -> 8, wrong 1 -> 1, 1 -> 0 slots)
+PASS  clearing the cage pays the run bonus  (7 -> 32)
+PASS  clearing the cage wins the level  (outcome=complete, ended=true)
+PASS  the win is remembered for the next visit  (shelf-life-level=2)
+PASS  the results celebrate the aisle and name the next one  (Aisle complete · "Next: A · West · Bays 4-6" · Next aisle)
+PASS  the shift ends with a results screen  (shown=true)
+PASS  the results carry a grade  (C (1 of 1 runs · 0/12 slots · 89% right))
+PASS  the results carry a quota and a best score  (9 packs · 0 slots · 0 bays · New best — 32)
 PASS  level 1 stocks a single face of the shop  (level 1 of 21 · 1 face · 6 bays, 24 slots)
-PASS  the level is one cage load of three bays   (A · West · Bays 1-3 · 126 packs · 180s)
-PASS  the rest of the shop stands bare           (24 of 248 slots stocked, 0 past the gate, 24 labels)
+PASS  the level is one cage load of three bays  (A · West · Bays 1-3 · 126 packs · 180s)
+PASS  the rest of the shop stands bare  (24 of 248 slots stocked, 0 past the gate, 24 labels)
 PASS  every stocked bay has one slot per shelf level  (24 slots / 6 bays = 4.00 per bay)
-PASS  every slot holds a different product       (248 products across 248 slots)
-PASS  every stocked slot has a shelf label       (24 labels for 24 slots)
-PASS  a later level opens the next face          (level 3 · 2 faces · 12 bays)
+PASS  every slot holds a different product  (248 products across 248 slots)
+PASS  every stocked slot has a shelf label  (24 labels for 24 slots)
+PASS  a later level opens the next face  (level 3 · 2 faces · 12 bays)
+PASS  running out of time offers the same aisle again  (Shift over · Try again)
+PASS  no uncaught exceptions  (none)
 ```
 
 `every stocked bay has one slot per shelf level` was red for a long time at

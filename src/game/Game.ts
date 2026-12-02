@@ -41,6 +41,9 @@ const RUN_SPARES = 3;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
+/** How a shift ended, which is what the results screen leads with. */
+type LevelOutcome = 'complete' | 'shop' | null;
+
 export interface GameOptions {
   canvas: HTMLCanvasElement;
   onStatus: (message: string, tone?: StatusTone) => void;
@@ -116,6 +119,10 @@ export class Game {
   private wrongAtRunStart = 0;
   /** The results screen is built once, not every frame it is visible. */
   private resultsShown = false;
+  /** How the shift ended: a won aisle, the finished shop, or the clock. */
+  private levelOutcome: LevelOutcome = null;
+  /** The aisle after this one, so a win can name it. Empty at the last level. */
+  private readonly nextLevelLabel: string;
 
   private cameraMode: CameraMode = 'first-person';
 
@@ -175,6 +182,7 @@ export class Game {
     const stored = Number(localStorage.getItem(LEVEL_KEY)) || 1;
     this.level = levelFor(levels, pinnedLevel(window.location.search), stored);
     this.levelCount = levels.length;
+    this.nextLevelLabel = levels[this.level.index]?.label ?? '';
     this.runs = this.level.runs;
     this.runsTarget = this.level.runs.length;
     this.shiftSeconds = this.level.seconds;
@@ -340,6 +348,7 @@ export class Game {
       label: string;
       faces: number;
       seconds: number;
+      outcome: 'complete' | 'shop' | null;
     };
     shift: {
       started: boolean;
@@ -387,6 +396,7 @@ export class Game {
         label: this.level.label,
         faces: this.level.faces,
         seconds: this.shiftSeconds,
+        outcome: this.levelOutcome,
       },
       run: {
         index: this.runIndex,
@@ -464,16 +474,20 @@ export class Game {
     }
 
     // A run ends when its cage is empty: the shelf it serves is full and the
-    // spares have gone to overstock. The clock, not the cage, ends the shift.
+    // spares have gone to overstock. Clearing the level's last run is the win;
+    // the clock running out first is the loss.
     if (this.shiftStarted && !this.shiftEnded && this.cageContents.count === 0) {
       this.finishRun();
     }
   };
 
   /**
-   * The cage is empty, so this run is done. Swap the next run's stock into the
-   * same cage: replacing the cart in place is a smaller lie than teleporting a
-   * new one behind a player who may be wedged between shelves.
+   * The cage is empty, so this run is done.
+   *
+   * On a level's last run that is the whole job: the aisle is stocked and won.
+   * Otherwise the next run's stock is swapped into the same cage — replacing the
+   * cart in place is a smaller lie than teleporting a new one behind a player
+   * who may be wedged between shelves.
    */
   private finishRun(): void {
     if (this.runs.length === 0) return;
@@ -486,12 +500,18 @@ export class Game {
 
     const points = this.scoring.runCleared(perfect);
     this.audio.playRunComplete();
+    this.wrongAtRunStart = this.scoring.summary.wrong;
+
+    if (this.scoring.summary.runsCleared >= this.runsTarget) {
+      this.hud.toast(`Aisle complete +${points}${perfect ? ' · perfect' : ''}`, 'good');
+      this.completeLevel();
+      return;
+    }
+
     this.hud.toast(
       `Run complete — ${cleared?.label ?? 'shelf'} +${points}${perfect ? ' · perfect' : ''}`,
       'good',
     );
-
-    this.wrongAtRunStart = this.scoring.summary.wrong;
     this.runIndex = (this.runIndex + 1) % this.runs.length;
 
     const next = this.runs[this.runIndex];
@@ -506,6 +526,21 @@ export class Game {
   /** Every facing of every slot in the run is full. */
   private runIsPerfect(run: Run): boolean {
     return run.slots.every((slot) => slot.filled >= slot.capacity);
+  }
+
+  /**
+   * The level is won: the aisle behind the player is stocked.
+   *
+   * Advancing the stored level *now* rather than on the button means the reload
+   * that button does lands on the next aisle, and nothing else has to know that
+   * levels exist. The last level starts the shop over instead, so the ladder has
+   * an end without dead-ending.
+   */
+  private completeLevel(): void {
+    const finished = this.level.index >= this.levelCount;
+    this.levelOutcome = finished ? 'shop' : 'complete';
+    localStorage.setItem(LEVEL_KEY, String(finished ? 1 : this.level.index + 1));
+    this.shiftEnded = true;
   }
 
   /**
@@ -536,6 +571,29 @@ export class Game {
     };
   }
 
+  /** The words on the results screen, which depend only on how it ended. */
+  private resultsCopy(): { heading: string; next: string; button: string } {
+    if (this.levelOutcome === 'shop') {
+      return {
+        heading: 'Shop finished',
+        next: 'Every aisle is stocked. The next shift starts again at A.',
+        button: 'Start again',
+      };
+    }
+    if (this.levelOutcome === 'complete') {
+      return {
+        heading: 'Aisle complete',
+        next: this.nextLevelLabel ? `Next: ${this.nextLevelLabel}` : 'That is the last aisle.',
+        button: 'Next aisle',
+      };
+    }
+    return {
+      heading: 'Shift over',
+      next: 'Out of time — the aisle is still yours to finish.',
+      button: 'Try again',
+    };
+  }
+
   /** The run strip's view of a run: label, packs left, slots filled. */
   private runView(run: Run): RunView {
     let slotsFull = 0;
@@ -545,6 +603,8 @@ export class Game {
 
     return {
       label: run.label,
+      level: this.level.index,
+      levelCount: this.levelCount,
       packsLeft: this.cageContents.count,
       slotsFull,
       slotsTotal: run.slots.length,
@@ -812,6 +872,16 @@ export class Game {
 
     const gradeDetail = document.getElementById('results-grade-detail');
     if (gradeDetail) gradeDetail.textContent = grade.detail;
+
+    // A won aisle leads with the win and names what is next; a clock that ran
+    // out says so instead, and the button offers the same aisle again.
+    const copy = this.resultsCopy();
+    const heading = document.getElementById('results-heading');
+    if (heading) heading.textContent = copy.heading;
+    const nextLine = document.getElementById('results-next');
+    if (nextLine) nextLine.textContent = copy.next;
+    const restart = document.getElementById('results-restart');
+    if (restart) restart.textContent = copy.button;
 
     const quota = document.getElementById('results-quota');
     if (quota) {

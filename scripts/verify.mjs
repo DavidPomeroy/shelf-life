@@ -704,11 +704,13 @@ check(
   `score ${beforePick.score.score} -> ${afterPick.score.score}, correct ${beforePick.score.correct} -> ${afterPick.score.correct}, wrong ${beforePick.score.wrong} -> ${afterPick.score.wrong}, ${beforePick.score.slotsCompleted} -> ${afterPick.score.slotsCompleted} slots`,
 );
 
-// --- Run clear (M6) ---------------------------------------------------------
-// Empty the cage the way a finished run does: the game must pay the run bonus
-// and hand over the next run.
-const beforeRun = await readState();
-await evaluate(`(() => {
+// --- Winning the level (M7) -------------------------------------------------
+// Clear however many cage loads the level asks for (`RUNS_PER_LEVEL` in
+// `Progression.ts`). With one run per level the first empty cage wins; with two,
+// the first hands over the second load into the same cart and only the last one
+// wins. Draining inside one evaluate is safe: `finishRun` runs on the next
+// frame, so a single call empties exactly one load.
+const drainCage = `(() => {
   const cage = window.__shelfLife.game.cageContents;
   let taken = 0;
   while (cage.count > 0) {
@@ -718,8 +720,11 @@ await evaluate(`(() => {
     taken += 1;
     if (taken > 5000) break;
   }
-})()`);
-const afterRun = await until(
+})()`;
+
+const beforeRun = await readState();
+await evaluate(drainCage);
+let afterRun = await until(
   (s) => s.run.runsCleared === beforeRun.run.runsCleared + 1,
   'the run to clear',
 );
@@ -728,11 +733,53 @@ check(
   afterRun.score.score === beforeRun.score.score + 25,
   `${beforeRun.score.score} -> ${afterRun.score.score}`,
 );
+
+for (let load = 1; load < 4 && afterRun.level.outcome === null; load += 1) {
+  const cleared = afterRun.run.runsCleared;
+  await evaluate(drainCage);
+  afterRun = await until(
+    (s) => s.run.runsCleared === cleared + 1,
+    `cage load ${load + 1} of the level to clear`,
+  );
+}
+// --- Winning the level (M7) -------------------------------------------------
+// The cage emptying is the win: the level is one cage load, so an empty cage
+// means the aisle behind the player is stocked.
 check(
-  'clearing the level cage reloads the same aisle',
-  afterRun.run.packsLeft > 0 && afterRun.run.label === beforeRun.run.label,
-  `${beforeRun.run.label} -> ${afterRun.run.label}, ${afterRun.run.packsLeft} packs`,
+  'clearing the cage wins the level',
+  afterRun.level.outcome === 'complete' && afterRun.shift.ended === true,
+  `outcome=${afterRun.level.outcome}, ended=${afterRun.shift.ended}`,
 );
+
+const storedLevel = await evaluate("localStorage.getItem('shelf-life-level')");
+check(
+  'the win is remembered for the next visit',
+  storedLevel === '2',
+  `shelf-life-level=${storedLevel}`,
+);
+
+const winCopy = JSON.parse(
+  await evaluate(`JSON.stringify({
+    shown: !document.getElementById('results').classList.contains('hidden'),
+    heading: document.getElementById('results-heading').textContent,
+    next: document.getElementById('results-next').textContent,
+    button: document.getElementById('results-restart').textContent,
+  })`),
+);
+check(
+  'the results celebrate the aisle and name the next one',
+  winCopy.shown === true &&
+    winCopy.heading === 'Aisle complete' &&
+    winCopy.button === 'Next aisle' &&
+    winCopy.next.startsWith('Next: ') &&
+    winCopy.next !== `Next: ${booted.run.label}`,
+  `${winCopy.heading} · "${winCopy.next}" · ${winCopy.button}`,
+);
+
+// The results panel gained a line, so keep a picture of it next to the in-game
+// one: layout regressions there are invisible to every other check here.
+const winShot = await send('Page.captureScreenshot', { format: 'png' });
+writeFileSync('verify-results.png', Buffer.from(winShot.data, 'base64'));
 
 // --- Grade and results (M6) -------------------------------------------------
 await evaluate('window.__shelfLife.game.debugEndShift()');
@@ -772,11 +819,11 @@ check(
   `level ${booted.level.index} of ${booted.level.total} · ${booted.level.faces} face · ${booted.shop.bays} bays, ${booted.shop.slots} slots`,
 );
 check(
-  'the level is one cage load of three bays',
+  'the level starts with three bays of shelf',
   booted.run.label.endsWith('Bays 1-3') &&
     booted.run.demand > 0 &&
-    booted.level.seconds === 180,
-  `${booted.run.label} · ${booted.run.demand} packs · ${booted.level.seconds}s`,
+    booted.level.seconds === 180 * booted.run.runsTarget,
+  `${booted.run.label} · ${booted.run.demand} packs · ${booted.run.runsTarget} run(s) · ${booted.level.seconds}s`,
 );
 
 const gating = JSON.parse(
@@ -831,9 +878,27 @@ levelThree.searchParams.set('level', '3');
 await send('Page.navigate', { url: levelThree.href });
 const opened = await until((s) => s.level?.index === 3 && s.shop?.bays > 0, 'level 3 to boot');
 check(
-  'a later level opens the next face',
-  opened.level.faces === 2 && opened.shop.bays === booted.shop.bays * 2,
-  `level 3 · ${opened.level.faces} faces · ${opened.shop.bays} bays`,
+  'a later level opens more of the shop',
+  opened.level.faces > booted.level.faces && opened.shop.bays > booted.shop.bays,
+  `level 3 · ${opened.level.faces} faces · ${opened.shop.bays} bays (level 1: ${booted.level.faces} / ${booted.shop.bays})`,
+);
+
+// Running out of time is the other ending: same aisle again, not a win.
+await evaluate('window.__shelfLife.game.debugEndShift()');
+await new Promise((r) => setTimeout(r, 500));
+const lossCopy = JSON.parse(
+  await evaluate(`JSON.stringify({
+    heading: document.getElementById('results-heading').textContent,
+    button: document.getElementById('results-restart').textContent,
+    outcome: window.__shelfLife.game.getDebugState().level.outcome,
+  })`),
+);
+check(
+  'running out of time offers the same aisle again',
+  lossCopy.outcome === null &&
+    lossCopy.heading === 'Shift over' &&
+    lossCopy.button === 'Try again',
+  `${lossCopy.heading} · ${lossCopy.button}`,
 );
 
 check('no uncaught exceptions', pageErrors.length === 0, pageErrors.join(' | ') || 'none');

@@ -26,13 +26,25 @@ import { CageContents } from '../world/CageContents';
 import { RollCage } from '../world/RollCage';
 import { applyRoomEnvironment } from '../world/environment';
 import { World } from '../world/World';
+import { Audio } from '../core/audio';
 
-/** How many packs ride in the cage, spread across how many distinct products. */
-const CAGE_TOTAL_ITEMS = 200;
+/** How many distinct products ride in the cage. */
 const CAGE_PRODUCTS = 20;
 
-/** Length of one shift, in seconds of real time. */
-const SHIFT_SECONDS = 180;
+/** Shift number persistence key. Survives page reloads so the ramp is real. */
+const SHIFT_KEY = 'shelf-life-shift';
+
+/** Base length of shift 1, in seconds of real time. */
+const SHIFT_SECONDS_BASE = 180;
+
+/** Base cage pack count for shift 1. */
+const CAGE_ITEMS_BASE = 200;
+
+/** Seconds shaved off the shift each subsequent shift. Floor at 90s. */
+const SHIFT_TIME_DECREMENT = 15;
+
+/** Packs removed from the cage each subsequent shift. Floor at 100. */
+const CAGE_ITEMS_DECREMENT = 20;
 
 export type StatusTone = 'info' | 'ready' | 'error';
 
@@ -81,9 +93,18 @@ export class Game {
   private readonly scoring = new Scoring();
   /** Rotary clock face in the HUD. */
   private readonly clock = new Clock();
+  /** Procedural SFX. Initialized on first pointer-lock click. */
+  private readonly audio = Audio.instance;
   private readonly loop: Loop;
   private readonly debug: DebugPanel;
   private readonly orbit: OrbitControls;
+
+  /** Which shift this is, persisted in localStorage for the difficulty ramp. */
+  private readonly shiftNumber: number;
+  /** Length of this shift, scaled by shift number. */
+  private readonly shiftSeconds: number;
+  /** Cage pack count for this shift, scaled by shift number. */
+  private readonly cageTotalItems: number;
 
   private cameraMode: CameraMode = 'first-person';
 
@@ -133,6 +154,14 @@ export class Game {
     this.world = new World(this.physics, anisotropy);
     applyRoomEnvironment(this.renderer, this.world.scene);
 
+    // Which shift is this? Persisted so the difficulty ramp is real across
+    // page reloads. Each new game bumps the stored counter for next time.
+    const stored = Number(localStorage.getItem(SHIFT_KEY)) || 1;
+    this.shiftNumber = stored;
+    localStorage.setItem(SHIFT_KEY, String(stored + 1));
+    this.shiftSeconds = Math.max(90, SHIFT_SECONDS_BASE - (stored - 1) * SHIFT_TIME_DECREMENT);
+    this.cageTotalItems = Math.max(100, CAGE_ITEMS_BASE - (stored - 1) * CAGE_ITEMS_DECREMENT);
+
     this.player = new Player(this.physics, this.world.spawn, this.world.spawnYaw);
     this.cage = new RollCage(this.physics, this.world.materials);
     this.cage.reset(this.world.spawn, this.world.spawnYaw);
@@ -147,7 +176,7 @@ export class Game {
     viewKey.position.set(0.4, 0.8, 1);
     this.viewScene.add(viewKey);
 
-    this.cageContents = new CageContents(this.cage.group, buildCageLoad(this.world.planogram));
+    this.cageContents = new CageContents(this.cage.group, buildCageLoad(this.world.planogram, this.cageTotalItems));
     this.carry = new Carry(this.viewScene, 2);
     this.hud = new PromptHud();
     this.interaction = new Interaction({
@@ -159,6 +188,7 @@ export class Game {
       cageContents: this.cageContents,
       hud: this.hud,
       scoring: this.scoring,
+      audio: this.audio,
     });
 
     this.orbit = new OrbitControls(this.camera, canvas);
@@ -248,8 +278,8 @@ export class Game {
       shift: {
         started: this.shiftStarted,
         ended: this.shiftEnded,
-        timeRemaining: Math.max(0, SHIFT_SECONDS - this.shiftElapsed),
-        progress: this.shiftElapsed / SHIFT_SECONDS,
+        timeRemaining: Math.max(0, this.shiftSeconds - this.shiftElapsed),
+        progress: this.shiftElapsed / this.shiftSeconds,
       },
     };
   }
@@ -260,6 +290,7 @@ export class Game {
     this.orbit.dispose();
     this.debug.dispose();
     this.hud.hide();
+    this.audio.dispose();
     window.removeEventListener('resize', this.handleResize);
     this.renderer.dispose();
   }
@@ -287,15 +318,26 @@ export class Game {
     // shift ends and the results screen is shown.
     if (this.shiftStarted && !this.shiftEnded) {
       this.shiftElapsed += dt;
-      if (this.shiftElapsed >= SHIFT_SECONDS) {
-        this.shiftElapsed = SHIFT_SECONDS;
+      if (this.shiftElapsed >= this.shiftSeconds) {
+        this.shiftElapsed = this.shiftSeconds;
         this.shiftEnded = true;
+        this.audio.playShiftEnd();
       }
-      this.clock.setProgress(this.shiftElapsed / SHIFT_SECONDS);
+      this.clock.setProgress(this.shiftElapsed / this.shiftSeconds);
     }
   };
 
   private readonly renderFrame = (_alpha: number, frameDt: number): void => {
+    // Key edges are cleared in `finally`: if a system throws mid-frame, leaving
+    // "E was pressed" armed would fire the same take again on the next frame.
+    try {
+      this.renderFrameBody(frameDt);
+    } finally {
+      this.input.endFrame();
+    }
+  };
+
+  private renderFrameBody(frameDt: number): void {
     if (this.cameraMode === 'first-person') {
       this.player.syncCamera(this.camera);
       // Interaction runs here, not in the fixed step, so the ray it casts is
@@ -322,10 +364,7 @@ export class Game {
 
     const summary = this.world.fillSummary;
     this.debug.tick(frameDt, this.renderer, { filled: summary.filled, facings: summary.facings });
-
-    // Clear per-frame key edges only after everything that reads them has run.
-    this.input.endFrame();
-  };
+  }
 
   /**
    * Test/dev hook: point the camera without a mouse. Mouse-look needs real
@@ -413,6 +452,7 @@ export class Game {
 
   private handleLockChange(locked: boolean): void {
     document.body.dataset.pointerLocked = String(locked);
+    if (locked) Audio.boot();
     if (!locked) {
       this.options.onStatus('Paused -- click to take control');
     }
@@ -438,7 +478,7 @@ export class Game {
     results.classList.remove('hidden');
     scoreValue.textContent = String(summary.score);
 
-    const parts = [`${summary.correct} right`, `${summary.wrong} wrong`];
+    const parts = [`Shift ${this.shiftNumber}`, `${summary.correct} right`, `${summary.wrong} wrong`];
     if (summary.overstocked > 0) parts.push(`${summary.overstocked} overstock`);
     scoreDetail.textContent = parts.join(' · ');
   }
@@ -451,19 +491,19 @@ export class Game {
  * packs of a seven-facing product leaves three over. That surplus is what makes
  * the overstock cage part of the loop rather than decoration.
  */
-function buildCageLoad(planogram: Planogram): SkuId[] {
+function buildCageLoad(planogram: Planogram, cageTotalItems: number): SkuId[] {
   const products = firstProducts(planogram, CAGE_PRODUCTS);
   const load: SkuId[] = [];
   if (products.length === 0) return load;
 
-  const perProduct = Math.floor(CAGE_TOTAL_ITEMS / products.length);
+  const perProduct = Math.floor(cageTotalItems / products.length);
   for (const skuId of products) {
     for (let i = 0; i < perProduct; i += 1) load.push(skuId);
   }
 
   // Top up to exactly the target, in case it does not divide evenly.
   let index = 0;
-  while (load.length < CAGE_TOTAL_ITEMS) {
+  while (load.length < cageTotalItems) {
     const skuId = products[index % products.length];
     if (!skuId) break;
     load.push(skuId);

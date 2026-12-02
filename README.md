@@ -161,6 +161,7 @@ src/
     Physics.ts           Rapier init, world wrapper, static box helper
     random.ts            Seeded PRNG, so a seed reproduces a shop
     textures.ts          Procedural canvas textures (floor, cardboard, mesh, metal)
+    audio.ts             Procedural SFX: every cue is synthesised, no audio assets
   data/
     skus.ts              The catalogue: 192 products, generated from 60 lines
   game/

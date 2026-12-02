@@ -51,6 +51,10 @@ const chrome = spawn(
     // Software WebGL: works on machines and CI runners with no GPU.
     '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader',
+    // The harness has no real user gesture, and a page that has not been
+    // clicked may not start an AudioContext. Allow it so the SFX checks can
+    // measure real output.
+    '--autoplay-policy=no-user-gesture-required',
     '--disable-extensions',
     'about:blank',
   ],
@@ -131,7 +135,13 @@ await send('Page.startScreencast', { format: 'jpeg', quality: 20, maxWidth: 320,
 await send('Page.navigate', { url });
 
 const evaluate = async (expression) => {
-  const result = await send('Runtime.evaluate', { expression, returnByValue: true });
+  // `awaitPromise` lets a check resolve a promise in the page (see the SFX
+  // sampling below) instead of handing back the un-awaited object.
+  const result = await send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
   if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
   return result.result.value;
 };
@@ -424,6 +434,56 @@ if (matchSlot) {
     );
   }
 }
+
+// --- Sound effects (M6) -----------------------------------------------------
+// Every cue is synthesised at play time, so the only honest check is that it
+// reaches the output: the engine meters its own mix with an analyser between
+// the master gain and the destination.
+const peakWhile = async (action, ms = 1200) => {
+  const sampling = evaluate(`new Promise((resolve) => {
+    const audio = window.__shelfLife.game.audio;
+    let peak = 0;
+    const timer = setInterval(() => { peak = Math.max(peak, audio.peakLevel()); }, 8);
+    setTimeout(() => { clearInterval(timer); resolve(Number(peak.toFixed(4))); }, ${ms});
+  })`);
+  await action();
+  return sampling;
+};
+
+check('the audio engine has an output', await evaluate('Boolean(window.__shelfLife.game.audio.ctx)'), '');
+
+const placeCuePeak = await peakWhile(
+  () => evaluate('window.__shelfLife.game.audio.playPlaceCorrect()'),
+  800,
+);
+check('a correct placement cue is audible', placeCuePeak > 0.005, `peak ${placeCuePeak.toFixed(3)}`);
+
+const wrongCuePeak = await peakWhile(
+  () => evaluate('window.__shelfLife.game.audio.playPlaceWrong()'),
+  800,
+);
+check('a wrong placement cue is audible', wrongCuePeak > 0.005, `peak ${wrongCuePeak.toFixed(3)}`);
+
+const endCuePeak = await peakWhile(
+  () => evaluate('window.__shelfLife.game.audio.playShiftEnd()'),
+  1400,
+);
+check('the shift-end fanfare is audible', endCuePeak > 0.005, `peak ${endCuePeak.toFixed(3)}`);
+
+// Integration: pressing E at the cage has to fire the take cue, once.
+await evaluate(`(() => {
+  const audio = window.__shelfLife.game.audio;
+  window.__takeCues = 0;
+  const take = audio.playTakeStock.bind(audio);
+  audio.playTakeStock = () => { window.__takeCues += 1; take(); };
+})()`);
+const takeCuePeak = await peakWhile(() => pressKey('KeyE'));
+const takeCues = await evaluate('window.__takeCues');
+check(
+  'taking stock is audible',
+  takeCues === 1 && takeCuePeak > 0.005,
+  `${takeCues} cue(s), peak ${takeCuePeak.toFixed(3)}`,
+);
 
 await evaluate("document.body.dataset.pointerLocked = 'true'");
 await new Promise((r) => setTimeout(r, 600));

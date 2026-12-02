@@ -20,6 +20,7 @@ import type { Carry } from './Carry';
 import type { PlanogramSlot } from './Planogram';
 import type { Scoring } from './Scoring';
 import type { PromptHud } from '../ui/PromptHud';
+import type { Audio } from '../core/audio';
 
 /** How far the player can reach to take or place. */
 const REACH = 2.8;
@@ -44,6 +45,7 @@ export interface InteractionDeps {
   readonly cageContents: CageContents;
   readonly hud: PromptHud;
   readonly scoring: Scoring;
+  readonly audio: Audio;
 }
 
 /** What the crosshair is on. */
@@ -119,7 +121,10 @@ export class Interaction {
 
       const selected = contents[Math.min(this.selectedIndex, contents.length - 1)];
       if (selected && !carry.isFull && input.wasPressed('KeyE')) {
-        if (carry.add(selected.skuId)) cageContents.takeSku(selected.skuId);
+        if (carry.add(selected.skuId)) {
+          cageContents.takeSku(selected.skuId);
+          this.deps.audio.playTakeStock();
+        }
       }
     } else {
       this.selectedIndex = 0;
@@ -239,13 +244,18 @@ export class Interaction {
     const placed = getSku(placedSku);
     scoring.place(slot.skuId, placedSku);
 
+    // Disarm before the feedback: the hold is spent. If audio or the HUD threw,
+    // leaving it charged would place the next held item on the following frame.
+    this.clearPreview();
+    this.resetHold();
+
+    if (hasMatch) this.deps.audio.playPlaceCorrect();
+    else this.deps.audio.playPlaceWrong();
+
     hud.show(
       hasMatch ? `+1 — ${placed.name}` : `-1 — ${placed.name} does not go here`,
       hasMatch ? 'good' : 'bad',
     );
-
-    this.clearPreview();
-    this.resetHold();
   }
 
   /** Standing at the overstock cage with something to put down. */
@@ -277,11 +287,14 @@ export class Interaction {
 
     if (this.holdProgress >= 1) {
       const taken = carry.takeTop();
+      // Spend the hold before depositing: one hold deposits exactly one pack,
+      // even if the audio or the overstock cage fails mid-way.
+      this.resetHold();
       if (taken) {
         world.overstock.deposit(taken);
         scoring.overstock();
+        this.deps.audio.playDepositOverstock();
       }
-      this.resetHold();
     } else {
       hud.show(`Overstocking ${sku.name}…`, 'info', this.holdProgress);
     }
@@ -332,6 +345,7 @@ export class Interaction {
         dir.normalize();
         const speed = Math.min(distance * 8, 6);
         cage.body.setLinvel({ x: dir.x * speed, y: 0, z: dir.z * speed }, true);
+        this.deps.audio.playCageRoll(speed);
       }
 
       // Clamp Y to floor height: gravity is applied by physics.step between our
@@ -354,6 +368,7 @@ export class Interaction {
   private stopGrab(): void {
     this.isGrabbing = false;
     this.deps.cage.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.deps.audio.stopCageRoll();
     this.resetHold();
   }
 

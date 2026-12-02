@@ -186,11 +186,28 @@ check(
   `y=${booted.player.y}`,
 );
 
+// --- The clock waits for control -------------------------------------------
+// Time on the title card is not time on the shift: the clock only runs once the
+// player has clicked in and taken the pointer.
+const beforeControl = await readState();
+await new Promise((r) => setTimeout(r, 800));
+const waiting = await readState();
+check(
+  'the shift clock waits for the player to take control',
+  waiting.shift.started === false &&
+    waiting.shift.inControl === false &&
+    waiting.shift.timeRemaining === beforeControl.shift.timeRemaining,
+  `started=${waiting.shift.started}, ${beforeControl.shift.timeRemaining.toFixed(0)}s -> ${waiting.shift.timeRemaining.toFixed(0)}s`,
+);
+
+// What the click does, without a pointer to lock in headless Chrome.
+await evaluate('window.__shelfLife.game.debugTakeControl()');
+
 // --- Shift timer (M4) -------------------------------------------------------
 const shiftStarted = await until((s) => s.shift.started, 'the shift to start');
 check(
-  'shift starts when the game begins',
-  shiftStarted.shift.started,
+  'the shift starts when the player takes control',
+  shiftStarted.shift.started && shiftStarted.shift.inControl,
   '',
 );
 check(
@@ -212,6 +229,19 @@ check(
   shiftLater.shift.progress > shiftStarted.shift.progress,
   `${shiftStarted.shift.progress.toFixed(3)} -> ${shiftLater.shift.progress.toFixed(3)}`,
 );
+
+// Losing control (Esc in a real browser) has to pause the clock too, or pause
+// becomes free time to plan the next run.
+await evaluate('window.__shelfLife.game.input.pointerLocked = false');
+const pausedBefore = await readState();
+await new Promise((r) => setTimeout(r, 700));
+const pausedAfter = await readState();
+check(
+  'losing control pauses the shift clock',
+  pausedAfter.shift.timeRemaining === pausedBefore.shift.timeRemaining,
+  `${pausedBefore.shift.timeRemaining.toFixed(1)}s -> ${pausedAfter.shift.timeRemaining.toFixed(1)}s`,
+);
+await evaluate('window.__shelfLife.game.debugTakeControl()');
 
 // --- Walking --------------------------------------------------------------
 await keyEvent('keydown', 'KeyW');

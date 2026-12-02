@@ -95,11 +95,12 @@ a cage product with a number key, taking it with `E`, aiming at the slot that
 wants it, and holding the mouse. Scoring is asserted on the `Scoring` summary,
 not on the HUD text.
 
-Three dev-only hooks exist for this: `debugSetView(yaw, pitch)`,
-`debugSlotPositions()` and `debugStandAtSlot(id)`, because mouse-look needs
-genuine pointer-lock deltas that a headless browser cannot produce, and because
-the cage now carries one contiguous run of shelf — so the harness has to stand in
-front of the right slot rather than walk into the nearest gondola.
+Five dev-only hooks exist for this: `debugSetView(yaw, pitch)`,
+`debugSlotPositions()`, `debugStandAtSlot(id)`, `debugTakeControl()` and
+`debugEndShift()`, because mouse-look and pointer lock need genuine user gestures
+that a headless browser cannot produce, and because the cage now carries one
+contiguous run of shelf — so the harness has to stand in front of the right slot
+rather than walk into the nearest gondola.
 
 > **Note on headless rAF:** Chrome only services `requestAnimationFrame` when the
 > tab is being composited. The harness activates the tab and starts a screencast
@@ -241,6 +242,10 @@ These were chosen up front and the code assumes them:
   it, but the work arrives one cage at a time: each cage serves a run of shelf,
   and clearing it hands over the next run. A wave, in other words, but inside a
   single shift rather than as the round shape itself.
+- **The clock belongs to the player, not the wall.** It starts on the first
+  pointer lock and stops whenever control is lost, so neither the title card nor
+  a pause costs shift time. Taking and placing freeze with it: a pause must not
+  be free time to stock shelves.
 - **Fixed 60 Hz simulation** decoupled from render rate.
 
 ## Tuning knobs

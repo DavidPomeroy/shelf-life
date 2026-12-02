@@ -246,8 +246,11 @@ export class Game {
     options.onStatus('Shop ready -- click to take control', 'ready');
   }
 
+  /**
+   * Starts rendering and the simulation. The shift clock deliberately waits for
+   * the first pointer lock: time on the title card is not time on the shift.
+   */
   start(): void {
-    this.shiftStarted = true;
     this.loop.start();
   }
 
@@ -284,6 +287,7 @@ export class Game {
     shift: {
       started: boolean;
       ended: boolean;
+      inControl: boolean;
       timeRemaining: number;
       progress: number;
     };
@@ -326,6 +330,7 @@ export class Game {
       shift: {
         started: this.shiftStarted,
         ended: this.shiftEnded,
+        inControl: this.inControl,
         timeRemaining: Math.max(0, this.shiftSeconds - this.shiftElapsed),
         progress: this.shiftElapsed / this.shiftSeconds,
       },
@@ -348,8 +353,12 @@ export class Game {
    * it, then anything that follows the player reads the resolved position.
    */
   private readonly fixedUpdate = (dt: number): void => {
+    // Before the shift starts the player is still settling onto the floor, so
+    // keep simulating. Once it has begun, losing pointer lock pauses outright.
+    const simulatePlayer = !this.shiftStarted || this.inControl;
+
     this.player.headBob = this.debug.headBobEnabled;
-    this.player.update(dt, this.input);
+    if (simulatePlayer) this.player.update(dt, this.input);
     this.physics.step();
 
     const playerPosition = this.player.position;
@@ -362,9 +371,10 @@ export class Game {
 
     this.cage.syncVisual();
 
-    // Shift clock: ticks down while the shift is running. When it runs out the
-    // shift ends and the results screen is shown.
-    if (this.shiftStarted && !this.shiftEnded) {
+    // Shift clock: ticks only while the player is in control -- not while the
+    // title card is up, and not while paused. When it runs out the shift ends
+    // and the results screen is shown.
+    if (this.shiftStarted && this.inControl && !this.shiftEnded) {
       this.shiftElapsed += dt;
       if (this.shiftElapsed >= this.shiftSeconds) {
         this.shiftElapsed = this.shiftSeconds;
@@ -432,7 +442,9 @@ export class Game {
       // Interaction runs here, not in the fixed step, so the ray it casts is
       // guaranteed to match the camera the player is actually looking through.
       this.carry.update(frameDt, this.camera);
-      if (!this.shiftEnded) this.interaction.update(frameDt);
+      // Taking and placing are frozen while paused, so a pause cannot bank work
+      // against a clock that has stopped.
+      if (!this.shiftEnded && this.inControl) this.interaction.update(frameDt);
       this.hud.setScore(this.scoring.summary);
       const run = this.runs[this.runIndex];
       this.hud.setRun(run ? this.runView(run) : null);
@@ -455,6 +467,17 @@ export class Game {
 
     const summary = this.world.fillSummary;
     this.debug.tick(frameDt, this.renderer, { filled: summary.filled, facings: summary.facings });
+  }
+
+  /**
+   * Test/dev hook: take control without a real pointer lock.
+   *
+   * The harness has no user gesture to lock the pointer with, and the shift
+   * clock waits for control, so this stands in for the click.
+   */
+  debugTakeControl(): void {
+    this.input.pointerLocked = true;
+    this.handleLockChange(true);
   }
 
   /** Test/dev hook: end the shift now, so results are reachable in a test. */
@@ -550,10 +573,20 @@ export class Game {
 
   private handleLockChange(locked: boolean): void {
     document.body.dataset.pointerLocked = String(locked);
-    if (locked) Audio.boot();
-    if (!locked) {
-      this.options.onStatus('Paused -- click to take control');
+    if (locked) {
+      // Taking control is what starts the shift. Losing it pauses the game, so
+      // a pause cannot be used to stock shelves against a frozen clock.
+      this.shiftStarted = true;
+      Audio.boot();
+      return;
     }
+
+    this.options.onStatus('Paused -- click to take control');
+  }
+
+  /** True while the player has pointer control: the shift runs only then. */
+  private get inControl(): boolean {
+    return this.input.pointerLocked;
   }
 
   private readonly handleResize = (): void => {

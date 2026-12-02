@@ -180,6 +180,10 @@ export class Input {
     if (!locked) {
       this.lookX = 0;
       this.lookY = 0;
+      // A button held when the player pressed Esc would otherwise still read as
+      // down on resume, and a placement would start by itself.
+      this.mouseButtons.clear();
+      this.pressedThisFrame.clear();
     }
     this.onLockChange?.(locked);
   };
